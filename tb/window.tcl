@@ -3,16 +3,21 @@
 # SPDX-License-Identifier: BSD-3-Clause
 ###############################################################################
 # Unit test of window(): csim of all configurations of window_top.hpp with the
-# first project, synthesis and cosim of each top configuration.
+# first project, synthesis and cosim of each top.
 #
-#  Env: WINDOW_CFGS  top configurations, default "15 5 3 6 16 12"
+#  Env: WINDOW_CFGS  tops as cfg[:SELECT[:RAM_STYLE]] (see window_top.hpp),
+#                    default: both selections and all row buffer storages over
+#                    lanes, sub-beats, replay, stride, dilation and CF > 1
 #       CSIM, SYN, COSIM  enable steps (default: 1 1 1)
 proc env_or {name dflt} { expr {[info exists ::env($name)] ? $::env($name) : $dflt} }
-set cfgs [env_or WINDOW_CFGS {15 5 3 6 16 12}]
+set tops [env_or WINDOW_CFGS {15 15:MUX 5 3 6 16 12 17:MUX:BLOCK 18::BLOCK}]
 set csim [env_or CSIM 1]
-foreach cfg $cfgs {
+foreach top $tops {
+	lassign [split $top :] cfg sel ram
 	set flags "-std=c++14 -I$::env(FINN_HLS_ROOT) -I$::env(FINN_HLS_ROOT)/tb -DWINDOW_CFG=$cfg"
-	open_project -reset hls-syn-window-$cfg
+	if {$sel ne ""} { append flags " -DWINDOW_SELECT=$sel" }
+	if {$ram ne ""} { append flags " -DWINDOW_RAM_STYLE=$ram" }
+	open_project -reset hls-syn-window-[string map {: _} $top]
 	add_files window_top.cpp -cflags $flags
 	add_files -tb window_tb.cpp -cflags $flags
 	set_top window_top

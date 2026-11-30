@@ -8,7 +8,8 @@
  * @description
  *  Configurations 0 to 16 are those of finn-rtllib/window/tb/window_tb.sv,
  *  17 and 18 the geometries of the RTL resource comparison. WINDOW_CFG
- *  selects the configuration of the synthesis top.
+ *  selects the configuration of the synthesis top, WINDOW_SELECT and
+ *  WINDOW_RAM_STYLE its tap selection and row buffer storage.
  ***************************************************************************/
 #ifndef WINDOW_TOP_HPP
 #define WINDOW_TOP_HPP
@@ -21,6 +22,12 @@
 
 #ifndef WINDOW_CFG
 # define WINDOW_CFG 15
+#endif
+#ifndef WINDOW_SELECT
+# define WINDOW_SELECT AUTO
+#endif
+#ifndef WINDOW_RAM_STYLE
+# define WINDOW_RAM_STYLE AUTO
 #endif
 
 template<
@@ -39,9 +46,10 @@ struct window_geom {
 	using  in_t   = tensor<elem_t, SIMD>;
 	using  out_t  = tensor<elem_t, L, G, KH, SIMD>;
 
+	template<window_select_e  SELECT = window_select_e::AUTO, window_ram_e  RAM_STYLE = window_ram_e::AUTO>
 	static void run(hls::stream<in_t> &src, hls::stream<out_t> &dst) {
 #pragma HLS inline
-		window<H, W, CF, KH, KW, SH, SW, DH, DW, L, G, NF>(src, dst);
+		window<H, W, CF, KH, KW, SH, SW, DH, DW, L, G, NF, SELECT, RAM_STYLE>(src, dst);
 	}
 };
 
@@ -70,6 +78,8 @@ template<> struct window_cfg<18> : window_geom<8, 8, 34, 34,  4, 3, 3, 1, 1, 1, 
 constexpr unsigned  WINDOW_CFG_COUNT = 19;
 
 using  top_cfg = window_cfg<WINDOW_CFG>;
+constexpr window_select_e  TOP_SELECT = window_select_e::WINDOW_SELECT;
+constexpr window_ram_e  TOP_RAM_STYLE = window_ram_e::WINDOW_RAM_STYLE;
 
 void window_top(
 	hls::stream<top_cfg::in_t> &src,

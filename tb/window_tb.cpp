@@ -9,13 +9,16 @@
  *  Feeds back-to-back frames of random pixels and compares every output
  *  beat against a reference im2col in the documented beat order. The C
  *  simulation also checks the throughput: the kernel must deliver the last
- *  beat after as many invocations as the RTL "mux" selection takes cycles
- *  (finn.util.window.Window.stream_cycles()), i.e. one per input beat that
- *  completes no window and S*NF per window.
+ *  beat one invocation after as many as the RTL with the same tap selection
+ *  takes cycles (finn.util.window.Window.stream_cycles()), the extra one
+ *  writing out the output register.
  *
- *  The synthesis top (WINDOW_CFG) is checked in csim and cosim, all other
- *  configurations of window_top.hpp in csim only.
+ *  The synthesis top (WINDOW_CFG, WINDOW_SELECT, WINDOW_RAM_STYLE) is
+ *  checked in csim and cosim. In csim only, every configuration of
+ *  window_top.hpp runs with both tap selections and every row buffer
+ *  storage.
  ***************************************************************************/
+#include <algorithm>
 #include <iostream>
 #include <random>
 #include <string>
@@ -29,12 +32,12 @@ namespace {
 constexpr unsigned  FRAMES = 3;
 
 /**
- * Cycles of the RTL "mux" selection from accepting the first input beat to
- * accepting the last output beat of FRAMES frames without stalls, a port of
+ * Cycles of the RTL from accepting the first input beat to accepting the
+ * last output beat of FRAMES frames without stalls, a port of
  * Window.stream_cycles() in finn/util/window.py.
  */
 template<typename  CFG>
-long long model_cycles() {
+long long model_cycles(bool const  shift) {
 	using  c = CFG;
 	long long const  s  = c::KW / c::G;
 	long long const  p  = (c::KW-1)*c::DW + (c::L-1)*c::SW;
@@ -44,7 +47,12 @@ long long model_cycles() {
 	long long const  col_last  = p + (lane_groups-1)*c::L*c::SW;
 	long long const  row_first = (c::KH-1)*c::DH;
 	long long const  row_last  = row_first + (oh-1)*c::SH;
-	auto const  period = [&](long long  gap) { return  s*c::NF + gap; };
+	// "mux" reads the taps in every sub-beat, "shift" releases them after
+	// loading the last replay, so that the gap overlaps its S-1 sub-beats
+	auto const  period = [&](long long  gap) {
+		long long const  busy = s*c::NF;
+		return  !shift? busy + gap : std::max(busy, (c::NF-1)*s + gap + 1);
+	};
 
 	long long const  inner =
 		oh * lane_groups * (c::CF-1) * period(0) +
@@ -59,7 +67,7 @@ template<
 	typename  CFG,
 	typename  F	// device under test: void(src, dst)
 >
-int check(char const *name, F &&dut) {
+int check(std::string const &name, bool const  shift, F &&dut) {
 	using  c = CFG;
 	using  elem_t = typename c::elem_t;
 	using  in_t   = typename c::in_t;
@@ -142,11 +150,11 @@ int check(char const *name, F &&dut) {
 		while(!src.empty())  src.read();
 	}
 
-	// Throughput: one invocation per cycle of the RTL
-	long long const  model = model_cycles<CFG>();
+	// Throughput: one invocation per cycle of the RTL plus the last output
+	long long const  model = model_cycles<CFG>(shift);
 #ifndef __RTL_SIMULATION__
-	if(calls != model) {
-		std::cerr << name << ": " << calls << " invocations, RTL mux model " << model << '.' << std::endl;
+	if(calls != model+1) {
+		std::cerr << name << ": " << calls << " invocations, RTL model " << model << " + 1." << std::endl;
 		errors++;
 	}
 #endif
@@ -155,10 +163,26 @@ int check(char const *name, F &&dut) {
 	return  errors? 1 : 0;
 }
 
+template<unsigned  ID, window_select_e  SELECT, window_ram_e  RAM_STYLE>
+int check_variant(char const *variant) {
+	using  c = window_cfg<ID>;
+	bool const  shift = (SELECT == window_select_e::SHIFT) || ((SELECT == window_select_e::AUTO) && (c::L > 1));
+	return  check<c>(
+		"cfg" + std::to_string(ID) + variant, shift,
+		[](auto &src, auto &dst) { c::template run<SELECT, RAM_STYLE>(src, dst); }
+	);
+}
+
 template<unsigned  ID>
 int check_cfg() {
-	std::string const  name = "cfg" + std::to_string(ID);
-	return  check<window_cfg<ID>>(name.c_str(), [](auto &src, auto &dst) { window_cfg<ID>::run(src, dst); });
+	using  sel = window_select_e;
+	using  ram = window_ram_e;
+	return
+		check_variant<ID, sel::MUX,   ram::AUTO>("_mux") +
+		check_variant<ID, sel::SHIFT, ram::AUTO>("_shift") +
+		check_variant<ID, sel::AUTO,  ram::SHIFT>("_srl") +
+		check_variant<ID, sel::AUTO,  ram::DISTRIBUTED>("_lutram") +
+		check_variant<ID, sel::AUTO,  ram::BLOCK>("_bram");
 }
 
 template<unsigned... IDS>
@@ -171,7 +195,8 @@ int check_all(std::integer_sequence<unsigned, IDS...>) {
 } // anonymous namespace
 
 int main() {
-	int  errors = check<top_cfg>("top", [](auto &src, auto &dst) { window_top(src, dst); });
+	bool const  top_shift = (TOP_SELECT == window_select_e::SHIFT) || ((TOP_SELECT == window_select_e::AUTO) && (top_cfg::L > 1));
+	int  errors = check<top_cfg>("top", top_shift, [](auto &src, auto &dst) { window_top(src, dst); });
 #ifndef __RTL_SIMULATION__
 	errors += check_all(std::make_integer_sequence<unsigned, WINDOW_CFG_COUNT>());
 #endif

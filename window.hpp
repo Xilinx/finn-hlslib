@@ -6,11 +6,11 @@
  * @author	Thomas B. Preußer <thomas.preusser@amd.com>
  *
  * @description
- *  HLS counterpart of finn-rtllib/window/hdl/window.sv with its "mux" tap
- *  selection. Takes a padded feature map as a stream of beats, each carrying
- *  SIMD elements of one channel fold of one pixel, in (H, W, CF) order with
- *  the channel fold fastest, frames back to back. Every input pixel is stored
- *  once and read once per window row:
+ *  HLS counterpart of finn-rtllib/window/hdl/window.sv. Takes a padded
+ *  feature map as a stream of beats, each carrying SIMD elements of one
+ *  channel fold of one pixel, in (H, W, CF) order with the channel fold
+ *  fastest, frames back to back. Every input pixel is stored once and read
+ *  once per window row:
  *   - Column: KH-1 row buffers of DH*W*CF slots yield the KH row taps of
  *     the newest pixel column.
  *   - Taps: a shift register over these column words with taps at every
@@ -33,14 +33,29 @@
  *  replay n < NF, for sub-beat j < S. Lane l of group m covers output column
  *  m*L + l. See window.sv for a drawing of the geometry.
  *
- *  An invocation either takes an input beat or emits a sub-beat. The last
- *  sub-beat of a window also takes the next input beat so that a frame
- *  takes one invocation per input beat that completes no window and S*NF
- *  per window, the throughput of the RTL "mux" selection.
+ *  Selection of the sub-beat taps into the output register, as in the RTL:
+ *   - MUX:   a G-of-KW multiplexer per lane; the taps are read in every
+ *            sub-beat.
+ *   - SHIFT: an output line with a register per tap position, loaded from
+ *            the taps at the first sub-beat of each replay and shifted by
+ *            G*DW positions in between, so that each lane reads fixed
+ *            positions. The taps may advance during the last S-1 sub-beats.
+ *  AUTO selects SHIFT for L > 1, MUX otherwise.
+ *
+ *  Timing: the output register is the only output stage, and the kernel is
+ *  an II = 1 pipeline that stalls as a whole while the consumer does, with
+ *  a latency of one cycle more than the RTL. Without stalls, a frame takes
+ *  the cycles of the RTL: one per input beat that completes no window and
+ *  S*NF per window for MUX (see finn.util.window.Window.period() for
+ *  SHIFT). Unlike the RTL, a stalled output also holds back input beats
+ *  that would not need to wait.
  *
  *  Requirements: KW divisible by G, the number of output columns OW
  *  divisible by L. Rows and columns beyond the last full window are
- *  dropped as in a convolution without padding.
+ *  dropped as in a convolution without padding. The output stream needs no
+ *  register slice (AXI-Stream register_mode=off): the output register of
+ *  the kernel serves as such, a slice of the wide beat would cost about as
+ *  much as the kernel.
  *****************************************************************************/
 #ifndef WINDOW_HPP
 #define WINDOW_HPP
@@ -50,6 +65,113 @@
 
 #include "tensor.hpp"
 #include "utils.hpp"
+
+
+/** Selection of the sub-beat taps, see window(). */
+enum class window_select_e { AUTO, MUX, SHIFT };
+
+/**
+ * Storage of the row buffers, named and selected as by finn-rtllib's delay:
+ *  - SHIFT:       a shift register, which synthesis maps to SRLs;
+ *  - DISTRIBUTED: a LUTRAM ring;
+ *  - BLOCK:       a BRAM ring.
+ * AUTO takes SHIFT up to 33 slots, DISTRIBUTED up to 257 slots (or for
+ * words narrower than 5 bits) and BLOCK beyond.
+ */
+enum class window_ram_e { AUTO, SHIFT, DISTRIBUTED, BLOCK };
+
+namespace window_detail {
+
+	constexpr window_ram_e  ram_style(window_ram_e  style, unsigned  depth, unsigned  width) {
+		return
+			depth <= 2?                     window_ram_e::SHIFT :	// no ring of a single slot
+			style != window_ram_e::AUTO?    style :
+			depth <= 33?                    window_ram_e::SHIFT :
+			(depth <= 257) || (width < 5)?  window_ram_e::DISTRIBUTED :
+			/* else */                      window_ram_e::BLOCK;
+	}
+
+	/**
+	 * A ring step over LINES cascaded lines of DEPTH slots: v[0] enters the
+	 * first line, v[r+1] becomes the output of line r, i.e. its input of
+	 * DEPTH steps ago. A step reads its slot before overwriting it.
+	 */
+	template<typename  T, unsigned  LINES, unsigned  DEPTH>
+	void ring_step(T (&mem)[LINES][DEPTH], ap_uint<clog2(DEPTH)> &ptr, T (&v)[LINES+1]) {
+#pragma HLS inline
+		for(unsigned  r = 0; r < LINES; r++) {
+#pragma HLS unroll
+			v[r+1] = mem[r][ptr];
+			mem[r][ptr] = v[r];
+		}
+		ptr += ((DEPTH-1) & ~ptr) == 0? 1-int(DEPTH) : 1;	// end by the one-bits of DEPTH-1
+	}
+
+	/**
+	 * Row buffers, specialized by storage as the bind_storage pragma takes
+	 * literal options only. TAG makes the static storage unique to the
+	 * instantiating kernel. The rings have more than two slots (see
+	 * ram_style()), so that consecutive steps use different ones: no
+	 * dependence between them.
+	 */
+	template<window_ram_e  STYLE> struct row_buffers;
+
+	template<> struct row_buffers<window_ram_e::SHIFT> {
+		template<typename  TAG, typename  T, unsigned  LINES, unsigned  DEPTH>
+		static void step(T (&v)[LINES+1]) {
+#pragma HLS inline
+			static T  sr[LINES][DEPTH];
+#pragma HLS array_partition variable=sr complete dim=0
+#pragma HLS reset variable=sr off
+			for(unsigned  r = 0; r < LINES; r++) {
+#pragma HLS unroll
+				v[r+1] = sr[r][DEPTH-1];
+				for(unsigned  i = DEPTH-1; i > 0; i--) {
+#pragma HLS unroll
+					sr[r][i] = sr[r][i-1];
+				}
+				sr[r][0] = v[r];
+			}
+		}
+	};
+	template<> struct row_buffers<window_ram_e::DISTRIBUTED> {
+		template<typename  TAG, typename  T, unsigned  LINES, unsigned  DEPTH>
+		static void step(T (&v)[LINES+1]) {
+#pragma HLS inline
+			static T  mem[LINES][DEPTH];
+			static ap_uint<clog2(DEPTH)>  ptr = 0;
+#pragma HLS array_partition variable=mem complete dim=1
+#pragma HLS bind_storage variable=mem type=ram_s2p impl=lutram
+#pragma HLS dependence variable=mem inter false
+#pragma HLS reset variable=mem off
+#pragma HLS reset variable=ptr
+			ring_step(mem, ptr, v);
+		}
+	};
+	template<> struct row_buffers<window_ram_e::BLOCK> {
+		template<typename  TAG, typename  T, unsigned  LINES, unsigned  DEPTH>
+		static void step(T (&v)[LINES+1]) {
+#pragma HLS inline
+			static T  mem[LINES][DEPTH];
+			static ap_uint<clog2(DEPTH)>  ptr = 0;
+#pragma HLS array_partition variable=mem complete dim=1
+#pragma HLS bind_storage variable=mem type=ram_s2p impl=bram
+#pragma HLS dependence variable=mem inter false
+#pragma HLS reset variable=mem off
+#pragma HLS reset variable=ptr
+			ring_step(mem, ptr, v);
+		}
+	};
+
+	/** Is x = l*SW + kw*DW for some lane l < L and kernel column kw < KW? */
+	constexpr bool  is_tap(unsigned  x, unsigned  L, unsigned  KW, unsigned  SW, unsigned  DW) {
+		for(unsigned  l = 0; l < L; l++) {
+			if((x >= l*SW) && ((x - l*SW) % DW == 0) && ((x - l*SW) / DW < KW))  return  true;
+		}
+		return  false;
+	}
+
+} // namespace window_detail
 
 
 /**
@@ -73,6 +195,8 @@ template<
 	unsigned  L  = 1,	// lanes: output columns per beat
 	unsigned  G  = KW,	// kernel columns per sub-beat and lane
 	unsigned  NF = 1,	// replays of each window
+	window_select_e  SELECT = window_select_e::AUTO,	// selection of the sub-beat taps
+	window_ram_e  RAM_STYLE = window_ram_e::AUTO,	// storage of the row buffers
 	typename  T,	// (inferred) element type
 	unsigned  SIMD	// (inferred) elements per input beat
 >
@@ -81,10 +205,14 @@ void window(
 	hls::stream<tensor<T, L, G, KH, SIMD>> &dst
 ) {
 #pragma HLS pipeline II=1 style=flp
+	// The serving control is a recurrence of one cycle, all else feeds the
+	// output register directly: no further pipeline registers.
+#pragma HLS latency max=1
 
 	constexpr unsigned  S = KW / G;	// sub-beats per window
 	constexpr unsigned  P = (KW-1)*DW + (L-1)*SW;	// span of the lane windows in pixels
 	constexpr unsigned  OW = (W - (KW-1)*DW - 1)/SW + 1;
+	constexpr bool  SHIFT = (SELECT == window_select_e::SHIFT) || ((SELECT == window_select_e::AUTO) && (L > 1));
 	static_assert((KH > 0) && (KW > 0) && (SH > 0) && (SW > 0) && (DH > 0) && (DW > 0), "Kernel, stride and dilation must be positive.");
 	static_assert((L > 0) && (NF > 0) && (CF > 0) && (SIMD > 0), "Lanes, replays, channel folds and SIMD must be positive.");
 	static_assert((G > 0) && (KW % G == 0), "G must divide KW.");
@@ -94,6 +222,7 @@ void window(
 	using  pix_t  = tensor<T, SIMD>;	// one channel fold of one pixel
 	using  col_t  = tensor<T, KH, SIMD>;	// column of KH taps, kh = 0 on top
 	using  beat_t = tensor<T, L, G, KH, SIMD>;
+	struct tag_t {};	// unique to this kernel instance
 
 	//=======================================================================
 	// Sampling: position of the incoming beat and the stride grid
@@ -121,34 +250,11 @@ void window(
 #pragma HLS reset variable=ColGrid
 
 	//=======================================================================
-	// Column: KH-1 row buffers, each delaying the one above by DEPTH steps.
-	// As the block RAM delay of finn-rtllib, a line is a ring of DEPTH-1
-	// slots and a prefetch register: a step writes its slot and reads the
-	// slot of the next step, which arrives after the read latency and waits
-	// for the step after the next. Two such reads are in flight, so the
-	// prefetch registers alternate by the parity of the step. This keeps the
-	// memory latency out of the recurrence through the serving control: the
-	// column of a step is complete in registers when the step is taken.
+	// Column: KH-1 cascaded row buffers of DH rows each
 	constexpr unsigned  LINES = KH-1;
+	constexpr unsigned  LINES_PAD = LINES? LINES : 1;	// no arrays of size 0
 	constexpr unsigned  DEPTH = DH*W*CF;
-	constexpr unsigned  RING  = DEPTH-1;
-	// The slot read by a step must differ from the one it writes.
-	static_assert((LINES == 0) || (RING > 1), "Row buffers of less than three slots are not supported.");
-	static ap_uint<pix_t::width>  RowBuf[LINES? LINES : 1][RING];
-	using  ptr_t = ap_uint<clog2(RING > 1? RING : 2)>;
-	static ptr_t  Ptr = 0;	// slot of the next step, counting up
-	static pix_t  Prefetch[LINES? LINES : 1][2];
-	static bool  Odd = false;	// parity of the next step
-#pragma HLS array_partition variable=RowBuf dim=1 complete
-#pragma HLS bind_storage variable=RowBuf type=ram_s2p
-#pragma HLS reset variable=RowBuf off
-#pragma HLS reset variable=Ptr
-#pragma HLS array_partition variable=Prefetch complete dim=0
-	// A prefetch register is written at the step after it was read and next
-	// read at the step after the next.
-#pragma HLS dependence variable=Prefetch inter distance=2 true
-#pragma HLS reset variable=Prefetch off
-#pragma HLS reset variable=Odd
+	using  row_buffers = window_detail::row_buffers<window_detail::ram_style(RAM_STYLE, DEPTH, pix_t::width)>;
 
 	//=======================================================================
 	// Taps: Taps[i] holds the column i beats behind the newest, i.e. tap
@@ -159,42 +265,81 @@ void window(
 #pragma HLS reset variable=Taps off
 
 	//=======================================================================
-	// Serving: sub-beats and replays of the window held by the taps
-	static bool  Pending = false;	// the taps hold a window still to be served
-	// sub-beat (S-2, ..., -1) and replay (NF-2, ..., -1) of the next output
-	// beat, the signs mark the last
-	static ap_int<1+clog2(S -1)>  J = int(S)-2;
-	static ap_int<1+clog2(NF-1)>  N = int(NF)-2;
+	// Serving: sub-beats and replays of each window
+	static bool  Pending = false;	// the taps hold a window still to be read
+	static bool  OVld = false;
+	// sub-beat (S-2, ..., -1) and replay (NF-2, ..., -1) in the output
+	// register, the signs mark the last; both rest at -1 while it is empty
+	// or at its last sub-beat, so that a window starts as if continuing a
+	// completed one
+	static ap_int<1+clog2(S -1)>  J = -1;
+	static ap_int<1+clog2(NF-1)>  N = -1;
+	// output register: the beat for MUX, the line of tap positions for SHIFT
+	static beat_t  ODat;
+	static col_t  Line[P+1];
 #pragma HLS reset variable=Pending
+#pragma HLS reset variable=OVld
 #pragma HLS reset variable=J
 #pragma HLS reset variable=N
+#pragma HLS reset variable=ODat off
+#pragma HLS array_partition variable=Line complete
+#pragma HLS reset variable=Line off
 
-	bool  take = !Pending;	// the taps may advance
-	if(Pending) {
-		// Sub-beat j = S-2-J: a G-of-KW selection per lane
-		beat_t  y;
-		for(unsigned  l = 0; l < L; l++) {
+	if(OVld) {
+		// Blocking: the pipeline stalls with the consumer.
+		if(!SHIFT)  dst.write(ODat);
+		else {
+			beat_t  y;
+			for(unsigned  l = 0; l < L; l++) {
 #pragma HLS unroll
-			for(unsigned  g = 0; g < G; g++) {
+				for(unsigned  g = 0; g < G; g++) {
 #pragma HLS unroll
-				col_t  c = Taps[(P - l*SW - g*DW)*CF];
-				for(unsigned  j = 1; j < S; j++) {
-#pragma HLS unroll
-					if(J == int(S)-2-int(j))  c = Taps[(P - l*SW - (j*G + g)*DW)*CF];
+					y[l][g] = Line[l*SW + g*DW];
 				}
-				y[l][g] = c;
 			}
-		}
-		if(dst.write_nb(y)) {
-			bool const  last_j = J < 0;
-			bool const  last_n = N < 0;
-			J += last_j? int(S)-1 : -1;
-			N += last_j? (last_n? int(NF)-1 : -1) : 0;
-			take = last_j && last_n;
+			dst.write(y);
 		}
 	}
 
-	if(take) {
+	bool const  last_j = J < 0;
+	bool const  last_n = N < 0;
+	bool const  load = (OVld && !(last_j && last_n)) || Pending;	// continue or start a window
+	ap_int<1+clog2(S -1)> const  jj = J + (last_j? int(S)-1 : -1);
+	ap_int<1+clog2(NF-1)> const  nn = N + (last_j? (last_n? int(NF)-1 : -1) : 0);
+	if(load) {
+		if(!SHIFT) {
+			// sub-beat j = S-2-jj: a G-of-KW selection per lane
+			for(unsigned  l = 0; l < L; l++) {
+#pragma HLS unroll
+				for(unsigned  g = 0; g < G; g++) {
+#pragma HLS unroll
+					col_t  c = Taps[(P - l*SW - g*DW)*CF];
+					for(unsigned  j = 1; j < S; j++) {
+#pragma HLS unroll
+						if(jj == int(S)-2-int(j))  c = Taps[(P - l*SW - (j*G + g)*DW)*CF];
+					}
+					ODat[l][g] = c;
+				}
+			}
+		}
+		else {
+			// reload at the first sub-beat, then shift: every position on
+			// the way is a tap
+			for(unsigned  x = 0; x <= P; x++) {
+#pragma HLS unroll
+				if(window_detail::is_tap(x, L, KW, SW, DW)) {
+					Line[x] = last_j? col_t(Taps[(P-x)*CF]) : col_t(Line[x + G*DW <= P? x + G*DW : x]);
+				}
+			}
+		}
+		J = jj;
+		N = nn;
+	}
+	OVld = load;
+
+	// last sub-beat that reads the taps: then they may advance
+	bool const  done = load && (nn < 0) && (SHIFT? last_j : jj < 0);
+	if(!Pending || done) {
 		Pending = false;
 		pix_t  x;
 		if(src.read_nb(x)) {
@@ -221,21 +366,15 @@ void window(
 				}
 			}
 
-			// Column: row r of the column is r*DH rows above the newest
-			ptr_t const  ptr_next = Ptr + (((RING-1) & ~Ptr) == 0? 1-int(RING) : 1);
+			// Column: v[r] is r*DH rows above the newest
+			ap_uint<pix_t::width>  v[LINES_PAD+1];
+			v[0] = ap_uint<pix_t::width>(x);
+			if(LINES > 0)  row_buffers::template step<tag_t, ap_uint<pix_t::width>, LINES_PAD, DEPTH>(v);
 			col_t  c;
-			c[KH-1] = x;
-			pix_t  above = x;
-			for(unsigned  r = 0; r < LINES; r++) {
+			for(unsigned  kh = 0; kh < KH; kh++) {
 #pragma HLS unroll
-				pix_t const  v = Prefetch[r][Odd];
-				RowBuf[r][Ptr] = ap_uint<pix_t::width>(above);
-				Prefetch[r][Odd] = pix_t(RowBuf[r][ptr_next]);
-				c[KH-2-r] = v;
-				above = v;
+				c[kh] = pix_t(v[KH-1-kh]);
 			}
-			Ptr = ptr_next;
-			Odd = !Odd;
 
 			// Taps
 			for(unsigned  i = P*CF; i > 0; i--) {
