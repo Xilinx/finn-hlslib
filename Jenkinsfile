@@ -46,6 +46,7 @@ node('finn-build || built-in') {
         parallel firstBranch: {
             stage('MVAU')               { run 'mvau.tcl' }
             stage('VVAU')               { run 'vvau.tcl' }
+            stage('DOTP')               { run 'dotp.tcl' }
         }, secondBranch: {
             stage('POOL')               { run 'pool.tcl' }
             stage('INPUT GEN')          { run 'input_gen.tcl' }
