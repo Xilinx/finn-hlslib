@@ -49,6 +49,7 @@ node('finn-build || built-in') {
         }, secondBranch: {
             stage('POOL')               { run 'pool.tcl' }
             stage('INPUT GEN')          { run 'input_gen.tcl' }
+            stage('WINDOW')             { run 'window.tcl' }
         }, thirdBranch: {
             stage('DWC')                { run 'dwc.tcl' }
             stage('CONCAT')             { run 'concat.tcl' }
