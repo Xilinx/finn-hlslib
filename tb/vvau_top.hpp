@@ -22,16 +22,15 @@ constexpr unsigned  SIMD     = 2;
 constexpr unsigned  PE       = 2;
 constexpr unsigned  NF       = CHANNELS / PE;   // 2
 constexpr unsigned  SF       = KERNEL2 / SIMD;  // 3
-constexpr unsigned  MMV      = 1;
 
 using TW = ap_int<4>;   // 4-bit signed weights
 using TI = ap_uint<8>;  // 8-bit unsigned activations
 using TO = ap_int<16>;  // 16-bit signed output
 
 // Tensor-typed streams matching kernel interface
-// VVAU input: each PE has its own MMV*SIMD activation slice
-using act_t = tensor<TI, PE, MMV, SIMD>;   // ap_uint<32>
-using out_t = tensor<TO, MMV, PE>;          // ap_uint<32>
+// VVAU input: SIMD-major wire format of the SWG, element [simd][pe] for PE pe
+using act_t = tensor<TI, SIMD, PE>;   // ap_uint<32>
+using out_t = tensor<TO, PE>;         // ap_uint<32>
 using wgt_t = tensor<TW, PE, SIMD>;         // ap_uint<16>
 
 void vvau_top(

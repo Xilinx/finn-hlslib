@@ -44,7 +44,7 @@ int main() {
 	// Feed streams: for each pixel, NF*SF beats
 	// Beat order: nf=0..NF-1, sf=0..SF-1
 	// Weight tile: tensor<TW, PE, SIMD> — tile[pe][s] = W[nf*PE+pe][sf*SIMD+s]
-	// Act tile:    tensor<TI, PE, MMV, SIMD> — tile[pe][0][s] = act_vals[p][nf*PE+pe][sf*SIMD+s]
+	// Act tile:    tensor<TI, SIMD, PE> — tile[s][pe] = act_vals[p][nf*PE+pe][sf*SIMD+s]
 	for(unsigned p = 0; p < NUM_PIXELS; p++) {
 		for(unsigned nf = 0; nf < NF; nf++) {
 			for(unsigned sf = 0; sf < SF; sf++) {
@@ -55,7 +55,7 @@ int main() {
 					for(unsigned s = 0; s < SIMD; s++) {
 						unsigned  k = sf * SIMD + s;
 						wtile[pe][s] = TW(W[ch][k]);
-						atile[pe][0][s] = TI(act_vals[p][ch][k]);
+						atile[s][pe] = TI(act_vals[p][ch][k]);
 					}
 				}
 				wgt.write(wtile);
@@ -86,7 +86,7 @@ int main() {
 
 		for(unsigned pe = 0; pe < PE; pe++) {
 			int  expected = ref[pix][nf * PE + pe];
-			TO   elem     = y[0][pe];
+			TO   elem     = y[pe];
 			int  actual   = elem;
 			if(expected != actual) {
 				std::cerr << "ERROR: pix=" << pix << " ch=" << (nf*PE+pe)
