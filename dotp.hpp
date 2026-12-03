@@ -9,9 +9,9 @@
  *  PE accumulators, each taking SIMD products per beat. Every invocation
  *  consumes at most one activation beat together with one PE x SIMD weight
  *  tile. The beat marked by flit_t::last completes the dot products, which
- *  are written as one tensor<TO, PE> in the following invocation; the next
- *  beat starts new ones. Without stalls, the kernel takes a beat every cycle,
- *  also the beat after a last one. There is no replay inside: the activation and weight
+ *  are written as one tensor<TO, PE> by the same invocation; the next beat
+ *  starts new ones. Without stalls, the kernel takes a beat every cycle, also
+ *  when every beat is marked last. There is no replay inside: the activation and weight
  *  sequences, e.g. the neuron fold replay of a matrix-vector product, come
  *  from upstream (input_gen<>, window<>, weight memories). For a fully
  *  connected layer, the activation stream thus carries each input vector NF
@@ -57,35 +57,20 @@
 
 
 /**
- * Output and accumulation steps shared by all kernels. The state (acc, clr,
- * push) is owned by the calling kernel.
- *
- * The dot products completed by the previous beat are written from the
- * accumulator registers. Writing the sum of the completing beat directly
- * would save a cycle of latency but cost up to 1.7x the LUTs in the unit
- * test: the conversion to TO and the output path then hang off the adder
- * chain.
- */
-template<unsigned  PE, typename  TA, typename  TO>
-inline void dotp_output(TA const (&acc)[PE], bool &push, hls::stream<tensor<TO, PE>> &dst) {
-#pragma HLS inline
-	if(push) {
-		tensor<TO, PE>  y;
-		for(unsigned  pe = 0; pe < PE; pe++) {
-#pragma HLS unroll
-			y[pe] = TO(acc[pe]);
-		}
-		dst.write(y);
-		push = false;
-	}
-}
-
-/**
  * The accumulation step. The products of a PE are chained through mac()
  * rather than reduced by a tree (deviation from the tree reduction pattern):
  * the resource binding of mac() applies to the multiply-add, which lets DSP
  * slices absorb the chain, and Vitis HLS rebalances the chain into a tree
  * for fabric adders. An explicit tree measured no smaller.
+ *
+ * The only loop-carried dependences are kept to a single addition: the chain
+ * starts from zero and the accumulator is added to its end, and a beat
+ * marked last writes the completed sums from that addition instead of
+ * reading them back from the accumulator registers in the next invocation.
+ * Vitis HLS meets a dependence through the whole chain only at II = 2 once
+ * the chain is deeper than a stage (e.g. DSP-mapped products), whether every
+ * beat or every SF-th one is marked last. The state (acc, clr) is owned by
+ * the calling kernel.
  */
 template<
 	unsigned  PE,
@@ -94,28 +79,33 @@ template<
 	typename  TR,
 	typename  TT,	// weight tile, indexable as w[pe][simd]
 	typename  TX,	// activation beat
+	typename  TO,	// output element
 	typename  FL	// lane select: TI(TX const &x, unsigned pe, unsigned simd)
 >
 inline void dotp_step(
 	TA (&acc)[PE],
 	bool &clr,
-	bool &push,
 	TT const &w,
 	flit_t<TX> const &x,
+	hls::stream<tensor<TO, PE>> &dst,
 	FL &&lane
 ) {
 #pragma HLS inline
+	tensor<TO, PE>  y;
 	for(unsigned  pe = 0; pe < PE; pe++) {
 #pragma HLS unroll
-		TA  a = clr? TA(0) : acc[pe];
+		TA  s = 0;
 		for(unsigned  simd = 0; simd < SIMD; simd++) {
 #pragma HLS unroll
-			mac(a, w[pe][simd], lane(x.data, pe, simd), TR());
+			mac(s, w[pe][simd], lane(x.data, pe, simd), TR());
 		}
+		TA  a = (clr? TA(0) : acc[pe]) + s;
+#pragma HLS bind_op variable=a op=add impl=fabric latency=0
 		acc[pe] = a;
+		y[pe] = TO(a);
 	}
-	clr  = x.last;
-	push = x.last;
+	clr = x.last;
+	if(x.last)  dst.write(y);
 }
 
 /** Lane selects of the dense and the depthwise kernels. */
@@ -157,17 +147,14 @@ inline void dotp_streamed(
 #pragma HLS inline
 	static TA  Acc[PE];
 	static bool  Clr = true;
-	static bool  Push = false;
 #pragma HLS array_partition variable=Acc complete
 #pragma HLS reset variable=Acc off
 #pragma HLS reset variable=Clr
-#pragma HLS reset variable=Push
 
-	dotp_output(Acc, Push, dst);
 	if(!src.empty() && !wgt.empty()) {
 		auto const  x = src.read();
 		auto const  w = wgt.read();
-		dotp_step<PE, SIMD, TA, TR>(Acc, Clr, Push, w, x, FL());
+		dotp_step<PE, SIMD, TA, TR>(Acc, Clr, w, x, dst, FL());
 	}
 }
 
@@ -190,18 +177,15 @@ inline void dotp_embedded(
 #pragma HLS inline
 	static TA  Acc[PE];
 	static bool  Clr = true;
-	static bool  Push = false;
 	static ap_uint<clog2(WMEM) + (WMEM == 1)>  Tile = 0;
 #pragma HLS array_partition variable=Acc complete
 #pragma HLS reset variable=Acc off
 #pragma HLS reset variable=Clr
-#pragma HLS reset variable=Push
 #pragma HLS reset variable=Tile
 
-	dotp_output(Acc, Push, dst);
 	if(!src.empty()) {
 		auto const  x = src.read();
-		dotp_step<PE, SIMD, TA, TR>(Acc, Clr, Push, wgt[Tile], x, FL());
+		dotp_step<PE, SIMD, TA, TR>(Acc, Clr, wgt[Tile], x, dst, FL());
 		Tile = Tile == WMEM-1? decltype(Tile)(0) : decltype(Tile)(Tile + 1);
 	}
 }
@@ -213,8 +197,7 @@ inline void dotp_embedded(
 /**
  * Dense dot products with streamed weights: per invocation, reads one
  * activation beat and one weight tile when both are available and writes
- * the PE dot products completed by a beat marked last in the invocation
- * before.
+ * the PE dot products completed by a beat marked last.
  */
 template<
 	unsigned  PE,	// output lanes
@@ -237,8 +220,7 @@ void dotp(
 /**
  * Dense dot products with embedded weights: per invocation, reads one
  * activation beat when available, pairs it with the next of the WMEM tiles
- * and writes the PE dot products completed by a beat marked last in the
- * invocation before.
+ * and writes the PE dot products completed by a beat marked last.
  */
 template<
 	unsigned  PE,	// output lanes

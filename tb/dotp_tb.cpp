@@ -49,8 +49,8 @@ long long out_elem(tensor<TO, 1, PE> const &y, unsigned const  pe) {
 /**
  * Runs a device under test, void(wgt, src, dst), on prepared input streams
  * and compares its outputs against ref. Unless timed is false, the DUT
- * must take an input beat in every invocation and write an output one
- * invocation after every SF-th.
+ * must take an input beat in every invocation and write an output in every
+ * SF-th.
  */
 template<typename  CFG, typename  TS, typename  TD, typename  F>
 unsigned run_dut(
@@ -87,7 +87,7 @@ unsigned run_dut(
 			n++;
 		}
 #ifndef __RTL_SIMULATION__
-		if(timed && (size_t((calls-1) / c::SF) != n)) {
+		if(timed && (size_t(calls / c::SF) != n)) {
 			if(errors++ < 10) {
 				std::cerr << name << ": " << n << " outputs after " << calls << " invocations." << std::endl;
 			}

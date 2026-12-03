@@ -8,7 +8,8 @@
  *
  * Streams several frames back-to-back and checks the emitted window
  * sequence (data and window-completion marker) against the loop nest, that
- * all input is consumed, and that no extra output appears. Geometries cover
+ * all input is consumed, and that no extra output appears. The output
+ * scatter top checks a reorder without marker. Geometries cover
  * exact tiling, overlapping windows, floor remainders and kernel < stride,
  * i.e. readout patterns that skip input.
  ****************************************************************************/
@@ -79,6 +80,37 @@ struct Geometry {
 	static unsigned check(char const *name) { return  check(name, dut); }
 };
 
+/** The output scatter top: the reordered elements, all input consumed. */
+unsigned check_scatter(char const *name) {
+	using namespace scatter;
+	hls::stream<val_t>  src;
+	hls::stream<val_t>  dst;
+	std::vector<val_t>  exp;
+	for(unsigned  f = 0; f < FRAMES; f++) {
+		for(unsigned  i = 0; i < IN; i++)  src.write(val_t(f*IN + i));
+		for(unsigned  i0 = 0; i0 < N0; i0++)
+			for(unsigned  i1 = 0; i1 < N1; i1++)
+				for(unsigned  i2 = 0; i2 < N2; i2++)  exp.emplace_back(f*IN + C0*i0 + C1*i1 + C2*i2);
+	}
+	for(unsigned  i = 0; i < FRAMES*2*IN + 1000; i++)  input_gen_scatter_top(src, dst);
+
+	unsigned  errors = 0;
+	unsigned  n = 0;
+	while(!dst.empty()) {
+		val_t const  act = dst.read();
+		if((n < exp.size()) && (act != exp[n])) {
+			if(errors < 5)  std::cerr << name << ": output " << n << " is " << act << ", expected " << exp[n] << std::endl;
+			errors++;
+		}
+		n++;
+	}
+	if(n != exp.size())  std::cerr << name << ": " << n << " outputs, expected " << exp.size() << std::endl;
+	if(!src.empty())     std::cerr << name << ": " << src.size() << " inputs not consumed" << std::endl;
+	errors += (n != exp.size()) + !src.empty();
+	std::cout << (errors? "FAIL " : "PASS ") << name << std::endl;
+	return  errors;
+}
+
 int main() {
 	unsigned  errors = 0;
 
@@ -87,6 +119,7 @@ int main() {
 		using namespace top;
 		errors += Geometry<H, W, CF, KH, KW, SH, SW>::check("top 9x9 CF2 k1x2 s2x3", input_gen_top);
 	}
+	errors += check_scatter("scatter top 2x8x8 -> 16x8");
 
 	// Pure C sweep across readout patterns
 	// exact tiling
