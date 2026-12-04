@@ -285,42 +285,44 @@ void input_gen(
 #pragma HLS dependence variable=buf intra false
 #pragma HLS array_partition variable=wp complete
 
-	static bool  ovld = false;
-	static struct OBuf {
+	// Output queue. The buffer memory has a read latency of at least a cycle
+	// once it maps to block RAM (or more for a URAM cascade: 5 cycles at 512K,
+	// 9 at 1M words with Vitis HLS 2025.1+). Holding the output word in a
+	// register refilled straight from the memory would carry that latency
+	// into the loop recurrence between the output write and the refill, and
+	// Vitis HLS then schedules the kernel at II = 2 (e.g. for any block RAM
+	// buffer in a dataflow region). The reads are rather issued ahead into a
+	// small queue whose credits bound the reads in flight, leaving only a
+	// counter in the recurrence; the output is written from the queue head.
+	// A credit returns in the cycle its slot is popped, so that RA_DEPTH
+	// covers the memory latency plus the cycle of the slot write.
+	constexpr unsigned  RA_DEPTH = BUF_SIZE > 262144? 16 : 3;
+	// Register queue slot: written as one word when the memory data arrives,
+	// so that its valid mark can never overtake the data. The mark is the lap
+	// parity of the write index: a slot is valid while it equals the lap
+	// parity of the read index, so that a pop needs no write to the slot.
+	struct RaSlot {
+		bool  lap;
 		bool  lst;
 		T     dat;
 
 	public:
 		operator T const&()  const { return  dat; }
 		operator flit_t<T>() const { return { lst, dat }; }
-	} obuf;
-#pragma HLS reset variable=ovld
-#pragma HLS reset variable=obuf off
-
-	// Buffers beyond 262144 words become a memory cascade (URAM) whose read
-	// latency grows with depth (5 cycles at 512K, 9 at 1M words with Vitis HLS
-	// 2025.1+). Reading straight into obuf would carry that latency into the
-	// loop recurrence and lower the II accordingly. Such buffers rather issue
-	// their reads ahead into a small queue whose credits bound the reads in
-	// flight, leaving only a counter in the recurrence.
-	constexpr bool  READ_AHEAD = BUF_SIZE > 262144;
-	constexpr unsigned  RA_DEPTH = 16;
-	// Register queue slot: written as one word when the memory data arrives,
-	// so that its valid flag can never overtake the data.
-	struct RaSlot {
-		bool  vld;
-		bool  lst;
-		T     dat;
 	};
 	static RaSlot  ra[RA_DEPTH];
 	static ap_uint<clog2(RA_DEPTH)>  ra_wr = 0;
 	static ap_uint<clog2(RA_DEPTH)>  ra_rd = 0;
+	static bool  ra_wr_lap = true;	// the zero-initialized slots are invalid
+	static bool  ra_rd_lap = true;
 	static ap_uint<clog2(RA_DEPTH+1)>  ra_credits = RA_DEPTH;
 #pragma HLS aggregate variable=ra
 #pragma HLS array_partition variable=ra complete
 #pragma HLS reset variable=ra
 #pragma HLS reset variable=ra_wr
 #pragma HLS reset variable=ra_rd
+#pragma HLS reset variable=ra_wr_lap
+#pragma HLS reset variable=ra_rd_lap
 #pragma HLS reset variable=ra_credits
 	// A slot is only rewritten after its credit came back from the pop.
 #pragma HLS dependence variable=ra inter false
@@ -365,49 +367,38 @@ void input_gen(
 		return  t;
 	};
 
-	// Try to clear output buffer
-	if(ovld)  ovld = !dst.write_nb(obuf);
-
-	if(!READ_AHEAD) {
-		// Refill the output buffer straight from the buffer memory
-		if(!ovld) {
-			obuf.dat = buf[ap_uint<ADDR_BITS>(rp)];
-
-			if(/* rp < wp */ ptr_t(rp-wp[WP_DELAY-1]) < 0) {
-				auto const  t = advance();
-				if(M >= 0)  obuf.lst = std::get<2>(t)[M];
-				ovld = true;
+	// Write the queue head
+	bool  popped = false;
+	{
+		RaSlot const  h = ra[ra_rd];
+		if((h.lap == ra_rd_lap) && dst.write_nb(h)) {
+			if(ra_rd == RA_DEPTH-1) {
+				ra_rd = 0;
+				ra_rd_lap = !ra_rd_lap;
 			}
+			else  ra_rd++;
+			popped = true;
 		}
 	}
-	else {
-		// Refill the output buffer from the read-ahead queue
-		bool  popped = false;
-		if(!ovld) {
-			RaSlot const  h = ra[ra_rd];
-			if(h.vld) {
-				obuf.dat = h.dat;
-				obuf.lst = h.lst;
-				ra[ra_rd].vld = false;
-				ra_rd++;
-				popped = ovld = true;
-			}
-		}
 
-		// Issue the next buffer read while the queue has room for its result.
-		// All loop-carried state (credits, pointers) is updated before the
-		// memory access so that its latency stays out of the recurrence.
-		bool const  issue = (ra_credits != 0) && (/* rp < wp */ ptr_t(rp-wp[WP_DELAY-1]) < 0);
-		ra_credits += ap_int<2>(popped) - ap_int<2>(issue);
-		if(issue) {
-			ap_uint<ADDR_BITS> const  addr = rp;
-			auto const  t = advance();
-			RaSlot  e;
-			e.vld = true;
-			e.lst = (M >= 0)? bool(std::get<2>(t)[M < 0? 0 : M]) : false;
-			e.dat = buf[addr];
-			ra[ra_wr++] = e;	// never overruns: guarded by the credits
+	// Issue the next buffer read while the queue has room for its result.
+	// All loop-carried state (credits, pointers) is updated before the
+	// memory access so that its latency stays out of the recurrence.
+	bool const  issue = (popped || (ra_credits != 0)) && (/* rp < wp */ ptr_t(rp-wp[WP_DELAY-1]) < 0);
+	ra_credits += ap_int<2>(popped) - ap_int<2>(issue);
+	if(issue) {
+		ap_uint<ADDR_BITS> const  addr = rp;
+		auto const  t = advance();
+		RaSlot  e;
+		e.lap = ra_wr_lap;
+		e.lst = (M >= 0)? bool(std::get<2>(t)[M < 0? 0 : M]) : false;
+		e.dat = buf[addr];
+		ra[ra_wr] = e;	// never overruns: guarded by the credits
+		if(ra_wr == RA_DEPTH-1) {
+			ra_wr = 0;
+			ra_wr_lap = !ra_wr_lap;
 		}
+		else  ra_wr++;
 	}
 
 } // input_gen()

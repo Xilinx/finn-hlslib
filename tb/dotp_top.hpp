@@ -224,6 +224,11 @@ template<> struct dotp_cfg<13> : dotp_geom<true,  3, 3,  3, 2, false, i4,  i4,  
 template<> struct dotp_cfg<14> : dotp_geom<true,  2, 9,  1, 2, true,  bip, bip, ap_uint<4>> {};	// depthwise XNOR popcount, SF = 1
 template<> struct dotp_cfg<15> : dotp_geom<true,  4, 2,  2, 3, true,  u8,  i8,  ap_int<19>, dsp> {};	// depthwise, DSP MACs
 template<> struct dotp_cfg<16> : dotp_geom<true,  4, 2,  2, 3, false, u4,  bip, ap_int<8>,  lut> {};	// depthwise, bipolar weights, LUT
+// Every beat marked last (SF = 1), with two 4-bit products into an 8-bit
+// accumulator, which Vitis HLS maps to a DSP with a deep pipeline: II = 1
+template<> struct dotp_cfg<23> : dotp_geom<false, 1, 2,  1, 4, false, i4,  i4,  ap_int<8>> {};	// dense, streamed
+template<> struct dotp_cfg<24> : dotp_geom<false, 2, 2,  1, 4, true,  i4,  i4,  ap_int<8>> {};	// dense, embedded
+template<> struct dotp_cfg<25> : dotp_geom<true,  2, 2,  1, 3, false, i4,  i4,  ap_int<8>> {};	// depthwise, streamed
 // Area comparison against the legacy kernels
 template<> struct dotp_cfg<17> : dotp_geom<false, 8, 8,  8, 4, true,  i4,  i4,  ap_int<14>> {};	// dense, embedded
 template<> struct dotp_cfg<18> : dotp_geom<false, 8, 8,  8, 4, false, i4,  i4,  ap_int<14>> {};	// dense, streamed
@@ -231,7 +236,7 @@ template<> struct dotp_cfg<19> : dotp_geom<false, 8, 8,  8, 4, true,  i8,  i8,  
 template<> struct dotp_cfg<20> : dotp_geom<false, 16, 32, 4, 2, true, bip, bip, ap_uint<8>> {};	// dense, XNOR popcount
 template<> struct dotp_cfg<21> : dotp_geom<true,  16, 3,  3, 2, true,  u4,  i4,  ap_int<13>> {};	// depthwise 3x3, embedded
 template<> struct dotp_cfg<22> : dotp_geom<true,  16, 3,  3, 2, false, u4,  i4,  ap_int<13>> {};	// depthwise 3x3, streamed
-constexpr unsigned  DOTP_CFG_COUNT = 23;
+constexpr unsigned  DOTP_CFG_COUNT = 26;
 
 using  top_cfg = dotp_cfg<DOTP_CFG>;
 
