@@ -10,6 +10,8 @@
 #include "layernorm_top.hpp"
 #include "layernorm.hpp"
 
+static finn::LayerNorm<N, TI, TO, SIMD>  ln;
+
 
 void layernorm_top(
 	hls::stream<tensor<TI, SIMD>> &src,
@@ -20,5 +22,6 @@ void layernorm_top(
 #pragma HLS interface ap_ctrl_none port=return
 
 #pragma HLS dataflow disable_start_propagation
-	layernorm<N>(src, dst);
+FINN_RESET(ln)
+	ln.execute(src, dst);
 }

@@ -64,6 +64,8 @@
 #include <ap_fixed.h>
 #include <hls_math.h>
 
+namespace finn {
+
 // TI - The input datatype
 // TO - The output datatype must be a floating point type (float / ap_float)
 // N - The size of the vector that the SoftMax is being performed over
@@ -94,6 +96,27 @@ class SoftMax {
 			div_stage    (dst);
 
 		} // execute()
+
+		// The state the reset clears, per stage; the initializers are the reset
+		// values. Each stage resets its part (Vitis HLS 2025.2 and later); the
+		// top resets rst by FINN_RESET (utils.hpp) before 2025.2:
+		//	SoftMax<TI, TO, N, SIMD>  sm;	// at namespace scope
+		//	FINN_RESET(sm)
+		//	sm.execute(src, dst);
+		struct {
+			struct {
+				ModCounter<N/SIMD>  cnt;
+				TI  val = std::numeric_limits<TI>::lowest();
+			}  max;
+			struct {
+				bool  valid = false;
+				ModCounter<N/SIMD>  cnt;
+			}  exp;
+			struct {
+				bool  valid = false;
+				ModCounter<N/SIMD>  cnt;
+			}  div;
+		}  rst;
 
 
 	private:
@@ -133,24 +156,20 @@ class SoftMax {
 
 
 		//-----------------------------------------------------------------------
-		// Stage #1: Max Extraction & Infinity Detection
-		ModCounter<N/SIMD>  max_cnt;
-		TI                  max_val = std::numeric_limits<TI>::lowest();
-
+		// Stage #1: Max Extraction & Infinity Detection (state: rst.max)
 		void max_extract(
 			hls::stream<tensor<TI, SIMD>> &src
 		) {
 #pragma HLS pipeline II=1 style=flp
-#pragma HLS reset variable=max_cnt
-#pragma HLS reset variable=max_val
+#pragma HLS reset variable=rst.max
 
 			if(!src.empty()) {
 				auto const  x = src.read();
-				max_val = std::max(max_val, x.reduce([](TI const &a, TI const &b) { return std::max(a,b); }));
+				rst.max.val = std::max(rst.max.val, x.reduce([](TI const &a, TI const &b) { return std::max(a,b); }));
 				max2exp_dat.write(x);
-				if(max_cnt.tick()) {
-					max2exp_max.write(max_val);
-					max_val = std::numeric_limits<TI>::lowest();
+				if(rst.max.cnt.tick()) {
+					max2exp_max.write(rst.max.val);
+					rst.max.val = std::numeric_limits<TI>::lowest();
 				}
 			}
 
@@ -161,8 +180,7 @@ class SoftMax {
 		//-----------------------------------------------------------------------
 		// Stage #2: Normalized Exponentiation
 		// private instance members for the exponentiation pipeline stage
-		bool                 exp_valid = false;
-		ModCounter<N/SIMD>   exp_cnt;
+		// besides rst.exp, not reset: data loaded at the start of a vector
 		TO                   exp_max_value;
 		bool           	     exp_has_infty;
 		sum_t                exp_total;
@@ -170,21 +188,17 @@ class SoftMax {
 		// normalised exponentiation
 		void exponentiate() {
 #pragma HLS pipeline II=1 style=flp
-#pragma HLS reset variable=exp_valid
-#pragma HLS reset variable=exp_cnt
-#pragma HLS reset variable=exp_max_value off
-#pragma HLS reset variable=exp_has_infty off
-#pragma HLS reset variable=exp_total off
+#pragma HLS reset variable=rst.exp
 
-			if(!exp_valid && !max2exp_max.empty()) {
+			if(!rst.exp.valid && !max2exp_max.empty()) {
 				exp_max_value = TO(max2exp_max.read());
 				exp_has_infty = check_infinity(exp_max_value);
-				exp_valid = true;
+				rst.exp.valid = true;
 				exp_total = 0;
 				return;
 			}
 
-			if(exp_valid && !max2exp_dat.empty()) {
+			if(rst.exp.valid && !max2exp_dat.empty()) {
 				auto const  x = max2exp_dat.read();
 				tensor<exp_t, SIMD>  y;
 
@@ -198,9 +212,9 @@ class SoftMax {
 				exp_total += y.template reduce<red_t>([](red_t a, red_t b) { return  a+b; });
 				exp2div_dat.write(y);
 
-				if(exp_cnt.tick()) {
+				if(rst.exp.cnt.tick()) {
 					exp2div_sum.write(exp_total);
-					exp_valid = false;
+					rst.exp.valid = false;
 				}
 			}
 
@@ -210,24 +224,21 @@ class SoftMax {
 		//-----------------------------------------------------------------------
 		// Stage #3: SoftMax Normalisation
 		// private instance members for the softmax normalisation pipeline stage
-		bool div_valid = false;
-		ModCounter<N/SIMD>   div_cnt;
+		// besides rst.div, not reset: data loaded at the start of a vector
 		float                div_val;
 
 		void div_stage(
 			hls::stream<tensor<TO, SIMD>> &dst
 		) {
 #pragma HLS pipeline II=1 style=flp
-#pragma	HLS reset variable=div_valid
-#pragma	HLS reset variable=div_cnt
-#pragma	HLS reset variable=div_val off
+#pragma HLS reset variable=rst.div
 
-			if(!div_valid && !exp2div_sum.empty()) {
+			if(!rst.div.valid && !exp2div_sum.empty()) {
 				div_val = float(exp2div_sum.read());
-			      	div_valid = true;
+			      	rst.div.valid = true;
 			}
 
-			if(div_valid && !exp2div_dat.empty()) {
+			if(rst.div.valid && !exp2div_dat.empty()) {
 				auto const  x = exp2div_dat.read();
 				tensor<TO, SIMD>  y;
 
@@ -237,11 +248,13 @@ class SoftMax {
 				}
 				dst.write(y);
 
-				if(div_cnt.tick())  div_valid = false;
+				if(rst.div.cnt.tick())  rst.div.valid = false;
 			}
 
 		} // div_stage()
 
 };
+
+} // namespace finn
 
 #endif

@@ -45,22 +45,25 @@
 
 
 // Namespace to encapsulate auxiliary data structures.
+namespace finn {
+namespace detail {
 namespace upsample {
 
 	//-----------------------------------------------------------------------
 	// Portfolio of Possible Steppers in Recursive Dimension Unfolding
 
-	// Common Interface Definition (never actually dispatched virtually)
+	// Common base of the steppers, statically dispatched: every stepper
+	// provides rep(), whether it will replay, and step(), whether the
+	// dimension is completed. No virtual functions: Vitis HLS rejects them
+	// in a class member (HLS 214-400), as in a kernel object.
 	template<size_t  X>
 	class Stepper {
 	protected:
 		ModCounter<X>  cnt;
 
 	public:
-		// Return: will replay
-		virtual bool rep() = 0;
 		// Return: dimension completed
-		virtual bool step() {
+		bool step() {
 #pragma HLS inline
 			return  cnt.tick();
 		}
@@ -70,7 +73,7 @@ namespace upsample {
 	template<size_t  X>
 	class StepperCopy : public Stepper<X> {
 	public:
-		bool rep() override {
+		bool rep() {
 #pragma HLS inline
 			return  false;
 		}
@@ -80,7 +83,7 @@ namespace upsample {
 	template<size_t  X>
 	class StepperBroadcast : public Stepper<X> {
 	public:
-		bool rep() override {
+		bool rep() {
 #pragma HLS inline
 			return !this->cnt.last();
 		}
@@ -143,12 +146,12 @@ namespace upsample {
 		err_t  err = E0;
 
 	public:
-		bool rep() override {
+		bool rep() {
 #pragma HLS inline
 			return  err < 0;
 		}
 
-		bool step() override {
+		bool step() {
 #pragma HLS inline
 			err += err < 0? YY : YY-XX;
 			return  Stepper<X>::step();
@@ -166,24 +169,19 @@ namespace upsample {
 		bool   free;	// have free pointer follow read pointer
 	};
 
-	// Abstract interface of nesting level (never actually called virtually)
-	class NestBase {
-	public:
-		virtual tickres_t tick() = 0;
-	};
-
+	// A nesting level provides tick(), statically dispatched.
 	// Empty template prototype of nesting level
 	template<size_t...  V>
 	class Nest {};
 
 	// Termination level of recursive unfolding of dimensions
 	template<>
-	class Nest<> : public NestBase {
+	class Nest<> {
 	public:
 		static constexpr size_t  volume   = 1;
 		static constexpr size_t  buf_size = 1;
 	public:
-		tickres_t tick() override {
+		tickres_t tick() {
 #pragma HLS inline
 			return  { true, 1, true };
 		}
@@ -191,7 +189,7 @@ namespace upsample {
 
 	// Recursive unfolding of one dimension level
 	template<size_t  Y, size_t  X, size_t...  V>
-	class Nest<Y, X, V...> : public NestBase {
+	class Nest<Y, X, V...> {
 		// Select the input index stepper for this level
 		using  step_t =
 			typename std::conditional<Y == X, StepperCopy<X>,
@@ -210,7 +208,7 @@ namespace upsample {
 		inner_t  inner;
 
 	public:
-		tickres_t tick() override {
+		tickres_t tick() {
 #pragma HLS inline
 			bool const  rep = step.rep();
 			tickres_t   res = inner.tick();
@@ -224,6 +222,8 @@ namespace upsample {
 	};
 
 } // namespace upsample
+} // namespace detail
+} // namespace finn
 
 //===========================================================================
 // Designated External Function Interface (incl. buffer management)
@@ -237,55 +237,66 @@ namespace upsample {
  * The upsampling is generally performed using the Bresenham algorithm. The
  * extreme degenerated cases of upsampling a dimension by X:X or 1:X are
  * subjected to specialized optimizations.
+ *
+ * As a kernel object: the buffer is a member without a reset (only words
+ * behind the write pointer are read); the loop nest and the pointers are
+ * the state the reset clears (rst). The top resets it by FINN_RESET
+ * (utils.hpp) before Vitis HLS 2025.2.
  */
+namespace finn {
+
 template<
-	size_t... V,	// (Input Dim, Output Dim)*
-	typename  T 	// [inferred] Stream Data Type
+	typename  T,	// stream data type
+	size_t... V	// (Input Dim, Output Dim)*
 >
-void upsample_nn(
-	hls::stream<T> &src,
-	hls::stream<T> &dst
-) {
-#pragma HLS pipeline II=1 style=frp
-	constexpr size_t  WP_DELAY = 4;
-	using  MyNest = upsample::Nest<V...>;
-	constexpr size_t  ADDR_BITS = clog2(MyNest::buf_size);
-	constexpr size_t  BUF_SIZE  = 1 << ADDR_BITS;
+class UpsampleNN {
+	static constexpr size_t  WP_DELAY = 4;
+	using  MyNest = detail::upsample::Nest<V...>;
+	static constexpr size_t  ADDR_BITS = clog2(MyNest::buf_size);
+	static constexpr size_t  BUF_SIZE  = 1 << ADDR_BITS;
 	using  idx_t = ap_uint<ADDR_BITS>;
 	using  ptr_t = ap_int<1 + ADDR_BITS>;
 
-	static MyNest  nest;
-	static T      buf[BUF_SIZE];
-	static ptr_t  wp[WP_DELAY] = { 0, };	// write pointer: delay for rp comparison
-	static ptr_t  rp = 0;	// read pointer: bounded by wp
-	static ptr_t  fp = 0;	// free pointer: bounds wp for next buffer generation
-#pragma HLS reset variable=nest
-#pragma HLS reset variable=buf off
-#pragma HLS reset variable=wp
-#pragma HLS reset variable=rp
-#pragma HLS reset variable=fp
+	T  buf[BUF_SIZE];	// no reset: only words behind wp are read
+
+public:
+	// The state the reset clears, the initializers are the reset values
+	struct {
+		MyNest  nest;
+		ptr_t  wp[WP_DELAY] = { 0, };	// write pointer: delay for rp comparison
+		ptr_t  rp = 0;	// read pointer: bounded by wp
+		ptr_t  fp = 0;	// free pointer: bounds wp for next buffer generation
+	}  rst;
+
+	void execute(hls::stream<T> &src, hls::stream<T> &dst) {
+#pragma HLS pipeline II=1 style=frp
+#pragma HLS reset variable=rst
 #pragma HLS dependence variable=buf inter false
 #pragma HLS dependence variable=buf intra false
-#pragma HLS array_partition variable=wp complete
+#pragma HLS array_partition variable=rst.wp complete
 
-	// Update delay pipeline for wp
-	for(unsigned  i = WP_DELAY-1; i > 0; i--)  wp[i] = wp[i-1];
+		// Update delay pipeline for wp
+		for(unsigned  i = WP_DELAY-1; i > 0; i--)  rst.wp[i] = rst.wp[i-1];
 
-	// Read into buffer memory if capacity is available
-	if(/* wp <= fp' */ ptr_t(wp[0]-fp) >= 0) {
-		T  x;
-		if(src.read_nb(x))  buf[idx_t(wp[0]++)] = x;
-	}
+		// Read into buffer memory if capacity is available
+		if(/* wp <= fp' */ ptr_t(rst.wp[0]-rst.fp) >= 0) {
+			T  x;
+			if(src.read_nb(x))  buf[idx_t(rst.wp[0]++)] = x;
+		}
 
-	// Emit output if ready
-	if(/* rp < wp */ ptr_t(rp-wp[WP_DELAY-1]) < 0) {
-		dst.write(buf[idx_t(rp)]);
+		// Emit output if ready
+		if(/* rp < wp */ ptr_t(rst.rp-rst.wp[WP_DELAY-1]) < 0) {
+			dst.write(buf[idx_t(rst.rp)]);
 
-		auto const  res = nest.tick();
-		rp += res.inc;
-		if(res.free)  fp = rp;
-	}
+			auto const  res = rst.nest.tick();
+			rst.rp += res.inc;
+			if(res.free)  rst.fp = rst.rp;
+		}
 
-} // upsample_nn()
+	} // execute()
+
+}; // UpsampleNN
+
+} // namespace finn
 
 #endif
