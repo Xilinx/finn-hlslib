@@ -1,6 +1,10 @@
 #include "dwc_top.hpp"
 #include "dwc.hpp"
 
+static finn::DWC<T, N1, N2>  widen;
+static finn::DWC<T, N2, N2>  pass;
+static finn::DWC<T, N2, N1>  narrow;
+
 void Testbench_dwc(
 	hls::stream<tensor<T, N1>> &in,
 	hls::stream<tensor<T, N1>> &out
@@ -9,7 +13,10 @@ void Testbench_dwc(
 #pragma HLS dataflow disable_start_propagation
 	static hls::stream<tensor<T, N2>>  s1("s1");
 	static hls::stream<tensor<T, N2>>  s2("s2");
-	StreamingDWC<T, N1, N2>(in, s1);   // widen
-	StreamingDWC<T, N2, N2>(s1, s2);   // passthru
-	StreamingDWC<T, N2, N1>(s2, out);  // narrow
+FINN_RESET(widen)
+FINN_RESET(pass)
+FINN_RESET(narrow)
+	widen.execute(in, s1);
+	pass.execute(s1, s2);
+	narrow.execute(s2, out);
 }

@@ -52,95 +52,137 @@
 #include "utils.hpp"
 
 
+namespace finn {
+
+// DMA kernels between memory-mapped AXI and streams. They hold no state, so
+// no rst; FINN_RESET is not needed. The _Batch kernels call the single-pass
+// kernels as functions of their own: inlined, they would lose the burst
+// inference.
+
+/** Reads numBytes from memory into a stream. */
 template<typename T, unsigned numBytes>
-void Mem2Stream(T *in, hls::stream<T> &out) {
-  constexpr unsigned  numWords = numBytes / (width_v<T> / 8);
-  static_assert(width_v<T> % 8 == 0, "");
-  static_assert(numWords != 0, "");
-  for (unsigned i = 0; i < numWords; i++) {
+class Mem2Stream {
+public:
+	void execute(T *in, hls::stream<T> &out) {
+		constexpr unsigned  numWords = numBytes / (width_v<T> / 8);
+		static_assert(width_v<T> % 8 == 0, "");
+		static_assert(numWords != 0, "");
+		for (unsigned i = 0; i < numWords; i++) {
 #pragma HLS pipeline style=flp II=1
-    out.write(in[i]);
-  }
-}
+			out.write(in[i]);
+		}
+	}
+};
 
+/** Writes numBytes from a stream into memory. */
 template<typename T, unsigned numBytes>
-void Stream2Mem(hls::stream<T> &in, T *out) {
-  constexpr unsigned  numWords = numBytes / (width_v<T> / 8);
-  static_assert(width_v<T> % 8 == 0, "");
-  static_assert(numWords != 0, "");
-  for (unsigned i = 0; i < numWords; i++) {
+class Stream2Mem {
+public:
+	void execute(hls::stream<T> &in, T *out) {
+		constexpr unsigned  numWords = numBytes / (width_v<T> / 8);
+		static_assert(width_v<T> % 8 == 0, "");
+		static_assert(numWords != 0, "");
+		for (unsigned i = 0; i < numWords; i++) {
 #pragma HLS pipeline style=flp II=1
-    out[i] = in.read();
-  }
-}
+			out[i] = in.read();
+		}
+	}
+};
 
+/** Reads numReps consecutive blocks of numBytes, 16 per burst where possible. */
 template<typename T, unsigned numBytes>
-void Mem2Stream_Batch(T *in, hls::stream<T> &out, unsigned const numReps) {
-  constexpr unsigned  indsPerRep = numBytes / (width_v<T> / 8);
-  unsigned rep = 0;
-  // make sure Mem2Stream does not get inlined here
-  // we lose burst inference otherwise
-  while (rep != numReps) {
-    unsigned  repsLeft = numReps - rep;
-    if ((repsLeft & 0xF) == 0) {
-      Mem2Stream<T, numBytes * 16>(&in[rep * indsPerRep], out);
-      rep += 16;
-    } else {
-      Mem2Stream<T, numBytes>(&in[rep * indsPerRep], out);
-      rep += 1;
-    }
-  }
-}
+class Mem2StreamBatch {
+	Mem2Stream<T, numBytes * 16>  burst16;
+	Mem2Stream<T, numBytes>       burst1;
+public:
+	void execute(T *in, hls::stream<T> &out, unsigned const numReps) {
+		constexpr unsigned  indsPerRep = numBytes / (width_v<T> / 8);
+		unsigned rep = 0;
+		// make sure Mem2Stream does not get inlined here
+		// we lose burst inference otherwise
+		while (rep != numReps) {
+			unsigned  repsLeft = numReps - rep;
+			if ((repsLeft & 0xF) == 0) {
+				burst16.execute(&in[rep * indsPerRep], out);
+				rep += 16;
+			} else {
+				burst1.execute(&in[rep * indsPerRep], out);
+				rep += 1;
+			}
+		}
+	}
+};
 
+/** Writes numReps consecutive blocks of numBytes, 16 per burst where possible. */
 template<typename T, unsigned numBytes>
-void Stream2Mem_Batch(hls::stream<T> &in, T *out, unsigned const numReps) {
-  constexpr unsigned  indsPerRep = numBytes / (width_v<T> / 8);
-  unsigned rep = 0;
-  // make sure Stream2Mem does not get inlined here
-  // we lose burst inference otherwise
-  while (rep != numReps) {
-    unsigned  repsLeft = numReps - rep;
-    if ((repsLeft & 0xF) == 0) {
-      Stream2Mem<T, numBytes * 16>(in, &out[rep * indsPerRep]);
-      rep += 16;
-    } else {
-      Stream2Mem<T, numBytes>(in, &out[rep * indsPerRep]);
-      rep += 1;
-    }
-  }
-}
+class Stream2MemBatch {
+	Stream2Mem<T, numBytes * 16>  burst16;
+	Stream2Mem<T, numBytes>       burst1;
+public:
+	void execute(hls::stream<T> &in, T *out, unsigned const numReps) {
+		constexpr unsigned  indsPerRep = numBytes / (width_v<T> / 8);
+		unsigned rep = 0;
+		// make sure Stream2Mem does not get inlined here
+		// we lose burst inference otherwise
+		while (rep != numReps) {
+			unsigned  repsLeft = numReps - rep;
+			if ((repsLeft & 0xF) == 0) {
+				burst16.execute(in, &out[rep * indsPerRep]);
+				rep += 16;
+			} else {
+				burst1.execute(in, &out[rep * indsPerRep]);
+				rep += 1;
+			}
+		}
+	}
+};
 
+/** Reads the same block of numBytes numReps times (wrapping weight memory). */
 template<typename T, unsigned numBytes>
-void Mem2Stream_Batch_external_wmem(T *in, hls::stream<T> &out, unsigned const numReps) {
-  unsigned rep = 0;
-  while (rep != numReps) {
-    Mem2Stream<T, numBytes>(&in[0], out);
-    rep += 1;
-  }
-}
+class Mem2StreamBatchExternalWmem {
+	Mem2Stream<T, numBytes>  pass;
+public:
+	void execute(T *in, hls::stream<T> &out, unsigned const numReps) {
+		unsigned rep = 0;
+		while (rep != numReps) {
+			pass.execute(&in[0], out);
+			rep += 1;
+		}
+	}
+};
 
+/** Strips the QDMA sideband of numReps frames of NumTotal words. */
 template<typename T, unsigned NumTotal>
-void Qdma2Stream_Batch(hls::stream<qdma_axis<width_v<T>,0,0,0>> &in, hls::stream<T> &out, unsigned const numReps) {
-  for (unsigned image = 0; image < numReps; image++) {
-    for (unsigned word = 0; word < NumTotal; word++) {
+class Qdma2StreamBatch {
+public:
+	void execute(hls::stream<qdma_axis<width_v<T>,0,0,0>> &in, hls::stream<T> &out, unsigned const numReps) {
+		for (unsigned image = 0; image < numReps; image++) {
+			for (unsigned word = 0; word < NumTotal; word++) {
 #pragma HLS pipeline style=flp II=1
-      out.write(in.read().get_data());
-    }
-  }
-}
+				out.write(in.read().get_data());
+			}
+		}
+	}
+};
 
+/** Adds the QDMA sideband (TLAST per frame of NumTotal words) to numReps frames. */
 template<typename T, unsigned NumTotal>
-void Stream2Qdma_Batch(hls::stream<T> &in, hls::stream<qdma_axis<width_v<T>,0,0,0>> &out, unsigned const numReps) {
-  for (unsigned image = 0; image < numReps; image++) {
-    for (unsigned word = 0; word < NumTotal; word++) {
+class Stream2QdmaBatch {
+public:
+	void execute(hls::stream<T> &in, hls::stream<qdma_axis<width_v<T>,0,0,0>> &out, unsigned const numReps) {
+		for (unsigned image = 0; image < numReps; image++) {
+			for (unsigned word = 0; word < NumTotal; word++) {
 #pragma HLS pipeline style=flp II=1
-      qdma_axis<width_v<T>,0,0,0>  temp;
-      temp.set_data(in.read());
-      temp.set_keep(-1);
-      temp.set_last(word == NumTotal-1);
-      out.write(temp);
-    }
-  }
-}
+				qdma_axis<width_v<T>,0,0,0>  temp;
+				temp.set_data(in.read());
+				temp.set_keep(-1);
+				temp.set_last(word == NumTotal-1);
+				out.write(temp);
+			}
+		}
+	}
+};
+
+} // namespace finn
 
 #endif

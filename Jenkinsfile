@@ -69,7 +69,9 @@ node('finn-build || built-in') {
             stage('PAD')                { run 'pad.tcl' }
             stage('FLATTEN')            { run 'flatten.tcl' }
         }, seventhBranch: {
+            stage('LAST MARKER')        { run 'last_marker.tcl' }
             stage('CHECKSUM')           { run 'checksum.tcl' }
+            stage('DMA')                { run 'dma.tcl' }
             stage('QDMA')               { run 'qdma_stream.tcl' }
         }
     }
