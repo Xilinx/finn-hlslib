@@ -45,6 +45,8 @@
 #include <algorithm>
 
 
+namespace finn {
+
 //===========================================================================
 // Element-level operations
 
@@ -121,7 +123,7 @@ struct QuantAvgOp : SumOp {
 /*!
  * \brief  Pool functor lifting an element-level Op to scalar types.
  *
- * Pure accumulator — no control state.  The caller (pool(), pool_global())
+ * Pure accumulator — no control state.  The caller (finn::Pool, finn::PoolGlobal)
  * owns the first flag and passes it to operator().
  *
  * \tparam Op   Element-level operation (MaxOp, SumOp, AvgOp<N>, QuantAvgOp<SHIFT>)
@@ -197,90 +199,109 @@ using QuantAvgPool = PoolFunction<QuantAvgOp<SHIFT>, TO, TA>;
 //===========================================================================
 // Operator Top-Level Function
 
+
 /**
- * Generic pooling: reduce-until-last using flit_t markers from input_gen.
- * Owns a single functor instance and the first flag.
+ * Generic pooling as a kernel object: reduce-until-last using the flit_t
+ * markers from input_gen. The functor F accumulates (storage, masked by
+ * the first flag); the first flag is the state the reset clears (rst). The
+ * top resets it by FINN_RESET (utils.hpp) before Vitis HLS 2025.2.
+ *
+ * execute() is the free-running kernel: per invocation, it reads one flit
+ * when available and writes the pooled result of a flit marked last.
  *
  * @tparam F   Pool functor type (MaxPool<TO>, QuantAvgPool<TO,TA,SHIFT>, ...)
- * @param  src Input stream of flit_t<TI> (data + last marker)
- * @param  dst Output stream
  */
-template<
-	typename F,
-	typename TI    // [inferred] Input data type
->
-void pool(
-	hls::stream<flit_t<TI>>            &src,
-	hls::stream<typename F::output_t>  &dst
-) {
+template<typename  F>
+class Pool {
+	F  pool;	// no reset: masked by rst.first
+
+public:
+	// The state the reset clears, the initializers are the reset values
+	struct {
+		bool  first = true;
+	}  rst;
+
+	template<typename  TI>	// input data type
+	void execute(
+		hls::stream<flit_t<TI>>            &src,
+		hls::stream<typename F::output_t>  &dst
+	) {
 #pragma HLS pipeline II=1 style=flp
-	static F     pool;
-	static bool  first = true;
-#pragma HLS reset variable=first
-
-	if(!src.empty()) {
-		auto const  x = src.read();
-		pool(first, x.data);
-		if(x.last)  dst.write(*pool);
-		first = x.last;
+#pragma HLS reset variable=rst
+		if(!src.empty()) {
+			auto const  x = src.read();
+			pool(rst.first, x.data);
+			if(x.last)  dst.write(*pool);
+			rst.first = x.last;
+		}
 	}
-}
 
-
-
-//===========================================================================
-// Global pooling: array of accumulators, round-robin over channel folds
+}; // Pool
 
 /**
- * Global pooling: reduce PIXELS spatial positions per channel fold, emitting
- * one activated result per fold after the final pixel.  Customizable through
- * the same PoolFunction aliases (SumPool, MaxPool, QuantAvgPool, ...).
+ * Global pooling as a kernel object: reduce PIXELS spatial positions per
+ * channel fold, emitting one activated result per fold after the final
+ * pixel. Customizable through the same PoolFunction aliases (SumPool,
+ * MaxPool, QuantAvgPool, ...).
  *
- * Architectural difference to pool<F>(): maintains an array of CF functor
- * instances in LUTRAM, stepped through round-robin.  A ModCounter<PIXELS>
- * fires after all spatial positions have been absorbed, implying output
- * and the assertion of first — just as in pool().
+ * Architectural difference to Pool: maintains an array of CF functor
+ * instances in LUTRAM (storage, masked by the first flag), stepped through
+ * round-robin. A ModCounter<PIXELS> fires after all spatial positions have
+ * been absorbed, implying output and the assertion of first. The fold, the
+ * first flag and the pixel counter are the state the reset clears (rst);
+ * the top resets it by FINN_RESET (utils.hpp) before Vitis HLS 2025.2.
  *
  * @tparam F       Pool functor type (SumPool<TO,TA>, MaxPool<TO>, ...)
  * @tparam CF      Channel folds = NumChannels / PE
  * @tparam PIXELS  Spatial positions to reduce (H * W)
- * @param  src     Input stream (plain tensor, no flit_t)
- * @param  dst     Output stream
  */
 template<
-	typename F,
-	unsigned CF,
-	unsigned PIXELS,
-	typename TI    // [inferred] Input stream element type
+	typename  F,
+	unsigned  CF,
+	unsigned  PIXELS
 >
-void pool_global(
-	hls::stream<TI>                    &src,
-	hls::stream<typename F::output_t>  &dst
-) {
+class PoolGlobal {
+	F  accumulators[CF];	// no reset: masked by rst.first
+
+public:
+	// The state the reset clears, the initializers are the reset values
+	struct {
+		unsigned            fold = 0;
+		bool                first = true;
+		ModCounter<PIXELS>  px;
+	}  rst;
+
+	template<typename  TI>	// input stream element type
+	void execute(
+		hls::stream<TI>                    &src,
+		hls::stream<typename F::output_t>  &dst
+	) {
 #pragma HLS pipeline II=1 style=flp
-	static F                   accumulators[CF];
-	static unsigned            fold = 0;
-	static bool                first = true;
-	static ModCounter<PIXELS>  px;
-#pragma HLS reset variable=fold
-#pragma HLS reset variable=first
-#pragma HLS reset variable=px
-	// The same accumulator is only revisited after CF calls. Without this
-	// hint, HLS assumes a distance of 1 and falls back to II=2 once the
-	// array is not partitioned into registers (observed for CF >= 5).
+#pragma HLS reset variable=rst
+		// The same accumulator is only revisited after CF calls. Without this
+		// hint, HLS assumes a distance of 1 and falls back to II=2 once the
+		// array is not partitioned into registers (observed for CF >= 5).
 #pragma HLS dependence variable=accumulators type=inter direction=RAW distance=CF true
+		if(!src.empty()) {
+			auto const  x = src.read();
 
-	if(!src.empty()) {
-		auto const  x = src.read();
+			// Explicit load, update and store of the accumulator: updated in
+			// place as a member array element, Vitis HLS 2026.1 schedules the
+			// access at II = 2 despite the dependence distance.
+			F  f = accumulators[rst.fold];
+			f(rst.first, x);
+			accumulators[rst.fold] = f;
+			if(rst.px.last())  dst.write(*f);
 
-		accumulators[fold](first, x);
-		if(px.last())  dst.write(*accumulators[fold]);
-
-		if(fold++ == CF-1) {
-			fold = 0;
-			first = px.tick();
+			if(rst.fold++ == CF-1) {
+				rst.fold = 0;
+				rst.first = rst.px.tick();
+			}
 		}
 	}
-}
+
+}; // PoolGlobal
+
+} // namespace finn
 
 #endif

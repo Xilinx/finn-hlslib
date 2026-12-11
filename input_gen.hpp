@@ -20,6 +20,11 @@
 #include <cassert>
 #endif
 
+// Implementation details of finn::InputGen
+namespace finn {
+namespace detail {
+namespace input_gen {
+
 /**
  * Computes the updates of the read and free pointers for a buffer read out by
  * the specified loop nest.
@@ -67,7 +72,7 @@
  * "units" (see Nest<>::G_*). A block is summarized by the total, the best
  * prefix and suffix (may be empty) and the best non-empty subarray.
  */
-namespace input_gen_sizing {
+namespace sizing {
 	constexpr long long  NEG = -(1LL << 60);
 	constexpr long long  max(long long  a, long long  b) { return  a < b? b : a; }
 	// Composition of N copies of a block separated by joiners of value J.
@@ -103,8 +108,8 @@ public:
 	static constexpr long long  reads = 1;
 	static constexpr long long  delta = 0;
 	static constexpr long long  Pq = 1, Uq = 0, gapq = 0;
-	static constexpr long long  ptot = 0, ppre = 0, psuf = 0, pbest = input_gen_sizing::NEG;
-	static constexpr long long  ntot = 0, npre = 0, nsuf = 0, nbest = input_gen_sizing::NEG;
+	static constexpr long long  ptot = 0, ppre = 0, psuf = 0, pbest = sizing::NEG;
+	static constexpr long long  ntot = 0, npre = 0, nsuf = 0, nbest = sizing::NEG;
 
 public:
 	std::tuple<int, unsigned, ap_int<1>> tick() {
@@ -172,7 +177,7 @@ public:
 	 *	         within one period of this level
 	 */
 	static constexpr long long  reads = (long long)N * Inner::reads;
-	static constexpr long long  delta = (long long)(N-1) * input_gen_sizing::max(0, (long long)C - Inner::reads) + Inner::delta;
+	static constexpr long long  delta = (long long)(N-1) * sizing::max(0, (long long)C - Inner::reads) + Inner::delta;
 private:
 	static constexpr bool  IS_Q = R && !R_INNER;
 	static constexpr long long  J = (long long)C - (long long)Inner::fp_rewind - Inner::Pq;
@@ -180,14 +185,14 @@ public:
 	static constexpr long long  Pq   = IS_Q? reads : Inner::Pq;
 	static constexpr long long  Uq   = IS_Q? delta + reads - 1 : Inner::Uq;
 	static constexpr long long  gapq = IS_Q? (long long)rp_rewind : Inner::gapq;
-	static constexpr long long  ptot  = IS_Q? 0 : input_gen_sizing::tot (Inner::ptot, N, J);
-	static constexpr long long  ppre  = IS_Q? 0 : input_gen_sizing::edge(Inner::ptot, Inner::ppre, N, J);
-	static constexpr long long  psuf  = IS_Q? 0 : input_gen_sizing::edge(Inner::ptot, Inner::psuf, N, J);
-	static constexpr long long  pbest = IS_Q? input_gen_sizing::NEG : input_gen_sizing::best(Inner::ptot, Inner::ppre, Inner::psuf, Inner::pbest, N, J);
-	static constexpr long long  ntot  = IS_Q? 0 : input_gen_sizing::tot (Inner::ntot, N, -J);
-	static constexpr long long  npre  = IS_Q? 0 : input_gen_sizing::edge(Inner::ntot, Inner::npre, N, -J);
-	static constexpr long long  nsuf  = IS_Q? 0 : input_gen_sizing::edge(Inner::ntot, Inner::nsuf, N, -J);
-	static constexpr long long  nbest = IS_Q? input_gen_sizing::NEG : input_gen_sizing::best(Inner::ntot, Inner::npre, Inner::nsuf, Inner::nbest, N, -J);
+	static constexpr long long  ptot  = IS_Q? 0 : sizing::tot (Inner::ptot, N, J);
+	static constexpr long long  ppre  = IS_Q? 0 : sizing::edge(Inner::ptot, Inner::ppre, N, J);
+	static constexpr long long  psuf  = IS_Q? 0 : sizing::edge(Inner::ptot, Inner::psuf, N, J);
+	static constexpr long long  pbest = IS_Q? sizing::NEG : sizing::best(Inner::ptot, Inner::ppre, Inner::psuf, Inner::pbest, N, J);
+	static constexpr long long  ntot  = IS_Q? 0 : sizing::tot (Inner::ntot, N, -J);
+	static constexpr long long  npre  = IS_Q? 0 : sizing::edge(Inner::ntot, Inner::npre, N, -J);
+	static constexpr long long  nsuf  = IS_Q? 0 : sizing::edge(Inner::ntot, Inner::nsuf, N, -J);
+	static constexpr long long  nbest = IS_Q? sizing::NEG : sizing::best(Inner::ntot, Inner::npre, Inner::nsuf, Inner::nbest, N, -J);
 
 private:
 	static_assert(N > 0, "Must have positive iteration count.");
@@ -217,12 +222,41 @@ public:
 	}
 };
 
+/** The first of the parameters V (W0 of the outermost loop). */
+template<unsigned W0, unsigned... V>
+struct first_w { static constexpr unsigned  value = W0; };
+
+} // namespace input_gen
+} // namespace detail
+} // namespace finn
+
+namespace finn {
+
 /**
- * Input generator:
+ * Input generator as a kernel object:
  *	- over a feature map of pixels of type T
  *	- iterated over by the loop nest specified by V
  *	- optionally identifying the completion of a kernel produced by the M innermost loops.
  *
+ * The buffer, its pointers, the loop nest counters and the read-ahead queue
+ * are members, so that every object is a kernel instance with its own state.
+ * Declared static in a free-running top, each object becomes its own buffer
+ * and registers, also where several objects share the template arguments.
+ * The state that the reset clears is the public member rst, which execute()
+ * resets; the buffer is left without a reset. Vitis HLS before 2025.2 ignores
+ * that reset pragma, so that the top resets rst by FINN_RESET (utils.hpp) for
+ * these releases (effective there only):
+ *
+ *	finn::InputGen<T, M, V...>  gen;	// at namespace scope
+ *	void top(...) {
+ *		...
+ *	FINN_RESET(gen)
+ *		gen.execute(src, dst);
+ *	}
+ *
+ * execute() is the free-running kernel.
+ *
+ * @param	T	pixel type
  * @param	M	innermost loop count constituting a kernel
  *		M <  0 - no `last` indicator on destination stream
  *		M >= 0 - `last` indicator on destination stream:
@@ -230,22 +264,15 @@ public:
  *			1 - upon completion of innermost loop
  *			M - upon completion of M innermost loops
  * @param	V	loop nest descriptor, see above for Nest<>
- * @param	T	(inferred) pixel type
  */
-template<unsigned W0, unsigned... V>
-struct input_gen_sizing_W0 { static constexpr unsigned  value = W0; };
-
-template<int  M, unsigned... V, typename  T>
-void input_gen(
-	hls::stream<T> &src,
-	hls::stream<typename std::conditional<M < 0, T, flit_t<T>>::type> &dst
-) {
-#pragma HLS pipeline II=1 style=flp
+template<typename  T, int  M, unsigned... V>
+class InputGen {
+	using  dst_t = typename std::conditional<M < 0, T, flit_t<T>>::type;
 
 	// Write Pointer update delay needed to accommodate memory read-out latency.
-	constexpr unsigned  WP_DELAY = 4;
+	static constexpr unsigned  WP_DELAY = 4;
 
-	using  MyNest = Nest<true, V...>;
+	using  MyNest = detail::input_gen::Nest<true, V...>;
 	// Throughput-preserving capacity: the largest lead of the read pointer
 	// over a free pointer position, discounted by the cycles elapsed since
 	// that position was released (frames repeat with the joiner JF):
@@ -254,13 +281,13 @@ void input_gen(
 	//	- reads <  inputs per frame (cyc >  0): the writer is the bottleneck and
 	//	  must never block; worst occupancy = Uq + best subarray of -J
 	// plus WP_DELAY for the write-to-read visibility latency.
-	constexpr long long  JF  = (long long)input_gen_sizing_W0<V...>::value - (long long)MyNest::fp_rewind - MyNest::Pq;
-	constexpr long long  CYC = MyNest::ptot + JF;
-	constexpr long long  G   = CYC <= 0?
-		input_gen_sizing::max(MyNest::gapq, MyNest::Uq + input_gen_sizing::max(MyNest::pbest, MyNest::psuf + JF + MyNest::ppre)) :
-		MyNest::Uq + input_gen_sizing::max(0, input_gen_sizing::max(MyNest::nbest, MyNest::nsuf - JF + MyNest::npre));
-	constexpr unsigned  ADDR_BITS = clog2(G + WP_DELAY);
-	constexpr unsigned  BUF_SIZE  = 1 << ADDR_BITS;
+	static constexpr long long  JF  = (long long)detail::input_gen::first_w<V...>::value - (long long)MyNest::fp_rewind - MyNest::Pq;
+	static constexpr long long  CYC = MyNest::ptot + JF;
+	static constexpr long long  G   = CYC <= 0?
+		detail::input_gen::sizing::max(MyNest::gapq, MyNest::Uq + detail::input_gen::sizing::max(MyNest::pbest, MyNest::psuf + JF + MyNest::ppre)) :
+		MyNest::Uq + detail::input_gen::sizing::max(0, detail::input_gen::sizing::max(MyNest::nbest, MyNest::nsuf - JF + MyNest::npre));
+	static constexpr unsigned  ADDR_BITS = clog2(G + WP_DELAY);
+	static constexpr unsigned  BUF_SIZE  = 1 << ADDR_BITS;
 	// Pointer differences must stay unambiguous not only across the buffer
 	// but also across forward jumps of the read and free pointers over input
 	// that no window uses (floor remainder, kernel < stride):
@@ -268,22 +295,8 @@ void input_gen(
 	//	- fp <= rp, so the same bound applies to fp - wp;
 	//	- wp - fp <= BUF_SIZE, and the write check must tell BUF_SIZE (full)
 	//	  apart from negative differences.
-	constexpr unsigned  SPAN = std::max(BUF_SIZE, unsigned(MyNest::max_rp_advance));
+	static constexpr unsigned  SPAN = std::max(BUF_SIZE, unsigned(MyNest::max_rp_advance));
 	using  ptr_t = ap_int<2 + clog2(SPAN)>;
-
-	static MyNest  nest;
-	static T  buf[BUF_SIZE];
-	static ptr_t  wp[WP_DELAY] = { 0, };
-	static ptr_t  rp = 0;
-	static ptr_t  fp = 0;
-#pragma HLS reset variable=nest
-#pragma HLS reset variable=buf off
-#pragma HLS reset variable=wp
-#pragma HLS reset variable=rp
-#pragma HLS reset variable=fp
-#pragma HLS dependence variable=buf inter false
-#pragma HLS dependence variable=buf intra false
-#pragma HLS array_partition variable=wp complete
 
 	// Output queue. The buffer memory has a read latency of at least a cycle
 	// once it maps to block RAM (or more for a URAM cascade: 5 cycles at 512K,
@@ -296,7 +309,7 @@ void input_gen(
 	// counter in the recurrence; the output is written from the queue head.
 	// A credit returns in the cycle its slot is popped, so that RA_DEPTH
 	// covers the memory latency plus the cycle of the slot write.
-	constexpr unsigned  RA_DEPTH = BUF_SIZE > 262144? 16 : 3;
+	static constexpr unsigned  RA_DEPTH = BUF_SIZE > 262144? 16 : 3;
 	// Register queue slot: written as one word when the memory data arrives,
 	// so that its valid mark can never overtake the data. The mark is the lap
 	// parity of the write index: a slot is valid while it equals the lap
@@ -310,50 +323,108 @@ void input_gen(
 		operator T const&()  const { return  dat; }
 		operator flit_t<T>() const { return { lst, dat }; }
 	};
-	static RaSlot  ra[RA_DEPTH];
-	static ap_uint<clog2(RA_DEPTH)>  ra_wr = 0;
-	static ap_uint<clog2(RA_DEPTH)>  ra_rd = 0;
-	static bool  ra_wr_lap = true;	// the zero-initialized slots are invalid
-	static bool  ra_rd_lap = true;
-	static ap_uint<clog2(RA_DEPTH+1)>  ra_credits = RA_DEPTH;
-#pragma HLS aggregate variable=ra
-#pragma HLS array_partition variable=ra complete
-#pragma HLS reset variable=ra
-#pragma HLS reset variable=ra_wr
-#pragma HLS reset variable=ra_rd
-#pragma HLS reset variable=ra_wr_lap
-#pragma HLS reset variable=ra_rd_lap
-#pragma HLS reset variable=ra_credits
-	// A slot is only rewritten after its credit came back from the pop.
-#pragma HLS dependence variable=ra inter false
-#pragma HLS dependence variable=ra intra false
 
+public:
+	// The buffer memory, public as the handle for a storage binding at the
+	// instantiation, e.g. for an object gen in a top:
+	//	#pragma HLS bind_storage variable=gen.buf type=ram_s2p impl=uram
+	// It needs no reset: only words behind the write pointer are read.
+	T  buf[BUF_SIZE];
+
+	// The state the reset clears, the initializers are the reset values: the
+	// pointers, the loop nest counters and the read-ahead queue
+	struct {
+		MyNest  nest;
+		ptr_t  wp[WP_DELAY] = { 0, };
+		ptr_t  rp = 0;
+		ptr_t  fp = 0;
+
+		RaSlot  ra[RA_DEPTH] = {};
+		ap_uint<clog2(RA_DEPTH)>  ra_wr = 0;
+		ap_uint<clog2(RA_DEPTH)>  ra_rd = 0;
+		bool  ra_wr_lap = true;	// the zero-initialized slots are invalid
+		bool  ra_rd_lap = true;
+		ap_uint<clog2(RA_DEPTH+1)>  ra_credits = RA_DEPTH;
+	}  rst;
+
+private:
 #ifndef __SYNTHESIS__
 	// Unbounded shadow pointers checking the dimensioning of ptr_t in C simulation
-	static struct { long long  wp, rp, fp; } shadow = { 0, 0, 0 };
+	struct { long long  wp, rp, fp; }  shadow = { 0, 0, 0 };
 #endif
 
-	// Update delay pipeline for wp
-	for(unsigned  i = WP_DELAY-1; i > 0; i--)  wp[i] = wp[i-1];
+public:
+	void execute(hls::stream<T> &src, hls::stream<dst_t> &dst) {
+#pragma HLS pipeline II=1 style=flp
+#pragma HLS reset variable=rst
+#pragma HLS dependence variable=buf inter false
+#pragma HLS dependence variable=buf intra false
+#pragma HLS array_partition variable=rst.wp complete
+#pragma HLS aggregate variable=rst.ra
+#pragma HLS array_partition variable=rst.ra complete
+// A slot is only rewritten after its credit came back from the pop.
+#pragma HLS dependence variable=rst.ra inter false
+#pragma HLS dependence variable=rst.ra intra false
 
-	// Read into buffer memory if capacity is available. Input behind the free
-	// pointer (wp < fp) belongs to a skipped region: it must still be consumed
-	// and may be written as no live data is buffered at that time.
-	if(/* wp < fp + BUF_SIZE */ ptr_t(wp[0]-fp) < ptr_t(BUF_SIZE)) {
-		T  x;
-		if(src.read_nb(x)) {
-			buf[ap_uint<ADDR_BITS>(wp[0]++)] = x;
+		// Update delay pipeline for wp
+		for(unsigned  i = WP_DELAY-1; i > 0; i--)  rst.wp[i] = rst.wp[i-1];
+
+		// Read into buffer memory if capacity is available. Input behind the free
+		// pointer (wp < fp) belongs to a skipped region: it must still be consumed
+		// and may be written as no live data is buffered at that time.
+		if(/* wp < fp + BUF_SIZE */ ptr_t(rst.wp[0]-rst.fp) < ptr_t(BUF_SIZE)) {
+			T  x;
+			if(src.read_nb(x)) {
+				buf[ap_uint<ADDR_BITS>(rst.wp[0]++)] = x;
 #ifndef __SYNTHESIS__
-			shadow.wp++;
+				shadow.wp++;
 #endif
+			}
 		}
-	}
 
+		// Write the queue head
+		bool  popped = false;
+		{
+			RaSlot const  h = rst.ra[rst.ra_rd];
+			if((h.lap == rst.ra_rd_lap) && dst.write_nb(h)) {
+				if(rst.ra_rd == RA_DEPTH-1) {
+					rst.ra_rd = 0;
+					rst.ra_rd_lap = !rst.ra_rd_lap;
+				}
+				else  rst.ra_rd++;
+				popped = true;
+			}
+		}
+
+		// Issue the next buffer read while the queue has room for its result.
+		// All loop-carried state (credits, pointers) is updated before the
+		// memory access so that its latency stays out of the recurrence.
+		bool const  issue = (popped || (rst.ra_credits != 0)) && (/* rp < wp */ ptr_t(rst.rp-rst.wp[WP_DELAY-1]) < 0);
+		rst.ra_credits += ap_int<2>(popped) - ap_int<2>(issue);
+		if(issue) {
+			ap_uint<ADDR_BITS> const  addr = rst.rp;
+			auto const  t = advance();
+			RaSlot  e;
+			e.lap = rst.ra_wr_lap;
+			e.lst = (M >= 0)? bool(std::get<2>(t)[M < 0? 0 : M]) : false;
+			e.dat = buf[addr];
+			rst.ra[rst.ra_wr] = e;	// never overruns: guarded by the credits
+			if(rst.ra_wr == RA_DEPTH-1) {
+				rst.ra_wr = 0;
+				rst.ra_wr_lap = !rst.ra_wr_lap;
+			}
+			else  rst.ra_wr++;
+		}
+
+	} // execute()
+
+private:
 	// Advance the read and free pointers past the buffer word just read
-	auto const  advance = [&]() -> decltype(nest.tick()) {
-		auto const  t = nest.tick();
-		rp += std::get<0>(t);
-		fp += std::get<1>(t);
+	decltype(std::declval<MyNest&>().tick()) advance() {
+#pragma HLS inline
+		auto const  t = rst.nest.tick();
+		rst.rp += std::get<0>(t);
+		rst.fp += std::get<1>(t);
 #ifndef __SYNTHESIS__
 		shadow.rp += std::get<0>(t);
 		shadow.fp += std::get<1>(t);
@@ -361,46 +432,14 @@ void input_gen(
 		assert(shadow.rp - shadow.wp <= MyNest::max_rp_advance);
 		assert(shadow.fp <= shadow.rp);
 		assert(shadow.wp - shadow.fp <= (long long)BUF_SIZE);
-		assert(ptr_t(rp-wp[0]) == shadow.rp - shadow.wp);
-		assert(ptr_t(wp[0]-fp) == shadow.wp - shadow.fp);
+		assert(ptr_t(rst.rp-rst.wp[0]) == shadow.rp - shadow.wp);
+		assert(ptr_t(rst.wp[0]-rst.fp) == shadow.wp - shadow.fp);
 #endif
 		return  t;
-	};
-
-	// Write the queue head
-	bool  popped = false;
-	{
-		RaSlot const  h = ra[ra_rd];
-		if((h.lap == ra_rd_lap) && dst.write_nb(h)) {
-			if(ra_rd == RA_DEPTH-1) {
-				ra_rd = 0;
-				ra_rd_lap = !ra_rd_lap;
-			}
-			else  ra_rd++;
-			popped = true;
-		}
 	}
 
-	// Issue the next buffer read while the queue has room for its result.
-	// All loop-carried state (credits, pointers) is updated before the
-	// memory access so that its latency stays out of the recurrence.
-	bool const  issue = (popped || (ra_credits != 0)) && (/* rp < wp */ ptr_t(rp-wp[WP_DELAY-1]) < 0);
-	ra_credits += ap_int<2>(popped) - ap_int<2>(issue);
-	if(issue) {
-		ap_uint<ADDR_BITS> const  addr = rp;
-		auto const  t = advance();
-		RaSlot  e;
-		e.lap = ra_wr_lap;
-		e.lst = (M >= 0)? bool(std::get<2>(t)[M < 0? 0 : M]) : false;
-		e.dat = buf[addr];
-		ra[ra_wr] = e;	// never overruns: guarded by the credits
-		if(ra_wr == RA_DEPTH-1) {
-			ra_wr = 0;
-			ra_wr_lap = !ra_wr_lap;
-		}
-		else  ra_wr++;
-	}
+}; // InputGen
 
-} // input_gen()
+} // namespace finn
 
 #endif

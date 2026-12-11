@@ -38,27 +38,33 @@
 
 #include "utils.hpp"
 
-// Default — no pragma, let Vitis HLS decide
-template<typename TAcc, typename TW, typename TI>
-void mac(TAcc &acc, TW w, TI a, ap_resource_dflt const&) {
-#pragma HLS inline
-	acc += w * a;
-}
+namespace finn {
+namespace detail {
 
-// LUT (fabric) implementation
-template<typename TAcc, typename TW, typename TI>
-void mac(TAcc &acc, TW w, TI a, ap_resource_lut const&) {
+	// Default — no pragma, let Vitis HLS decide
+	template<typename TAcc, typename TW, typename TI>
+	void mac(TAcc &acc, TW w, TI a, ap_resource_dflt const&) {
+#pragma HLS inline
+		acc += w * a;
+	}
+
+	// LUT (fabric) implementation
+	template<typename TAcc, typename TW, typename TI>
+	void mac(TAcc &acc, TW w, TI a, ap_resource_lut const&) {
 #pragma HLS inline
 #pragma HLS BIND_OP variable=acc op=mul impl=fabric
-	acc += w * a;
-}
+		acc += w * a;
+	}
 
-// DSP implementation
-template<typename TAcc, typename TW, typename TI>
-void mac(TAcc &acc, TW w, TI a, ap_resource_dsp const&) {
+	// DSP implementation
+	template<typename TAcc, typename TW, typename TI>
+	void mac(TAcc &acc, TW w, TI a, ap_resource_dsp const&) {
 #pragma HLS inline
 #pragma HLS BIND_OP variable=acc op=mul impl=dsp
-	acc += w * a;
-}
+		acc += w * a;
+	}
+
+} // namespace detail
+} // namespace finn
 
 #endif

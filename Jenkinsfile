@@ -44,12 +44,11 @@ node('finn-build || built-in') {
     ]){
         def run = { tcl -> sh("source ${env.HLS_ENV_SRC}; cd tb; vitis-run --mode hls --tcl ${tcl}") }
         parallel firstBranch: {
-            stage('MVAU')               { run 'mvau.tcl' }
-            stage('VVAU')               { run 'vvau.tcl' }
             stage('DOTP')               { run 'dotp.tcl' }
         }, secondBranch: {
             stage('POOL')               { run 'pool.tcl' }
             stage('INPUT GEN')          { run 'input_gen.tcl' }
+            stage('COMPOSE')            { run 'compose.tcl' }
             stage('WINDOW')             { run 'window.tcl' }
         }, thirdBranch: {
             stage('DWC')                { run 'dwc.tcl' }
@@ -68,8 +67,6 @@ node('finn-build || built-in') {
             stage('THRESHOLDING')       { run 'thresholding.tcl' }
         }, sixthBranch: {
             stage('PAD')                { run 'pad.tcl' }
-            stage('DECONV')             { run 'deconv.tcl' }
-            stage('DECONV 2D')          { run 'deconv2d.tcl' }
             stage('FLATTEN')            { run 'flatten.tcl' }
         }, seventhBranch: {
             stage('CHECKSUM')           { run 'checksum.tcl' }
