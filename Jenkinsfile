@@ -57,7 +57,6 @@ node('finn-build || built-in') {
             stage('DUP')                { run 'dup.tcl' }
         }, fourthBranch: {
             stage('ELTWISE')            { run 'eltwise.tcl' }
-            stage('CHANNELWISE OP')     { run 'channelwise_op.tcl' }
             stage('SOFTMAX')            { run 'softmax.tcl' }
             stage('LAYERNORM')          { run 'layernorm.tcl' }
         }, fifthBranch: {
