@@ -37,6 +37,8 @@
 #include "split_top.hpp"
 #include "split.hpp"
 
+static finn::Split<NUM_FOLDS0, NUM_FOLDS1, NUM_FOLDS2>  split;
+
 
 void split_top(
 	hls::stream<T>  &src,
@@ -47,5 +49,6 @@ void split_top(
 #pragma HLS INTERFACE ap_ctrl_none port=return
 
 #pragma HLS dataflow disable_start_propagation
-	StreamingSplit<NUM_FOLDS0, NUM_FOLDS1, NUM_FOLDS2>(src, dst);
+FINN_RESET(split)
+	split.execute(src, dst);
 }

@@ -53,6 +53,14 @@
  * \param src  Input stream
  * \param dst  Output stream
  */
+namespace finn {
+
+/**
+ * topk as a kernel object (see above). The ordered top-K buffer is a member
+ * without a reset (initialized on the first input of a frame); the phase,
+ * the class index and the emission counter are the state the reset clears
+ * (rst). The top resets it by FINN_RESET (utils.hpp) before Vitis HLS 2025.2.
+ */
 template<
 	unsigned  N,
 	unsigned  K,
@@ -60,89 +68,94 @@ template<
 	unsigned  PE,
 	typename  TO
 >
-void topk(
-	hls::stream<tensor<TI, PE>> &src,
-	hls::stream<tensor<TO,  1>> &dst
-) {
-#pragma HLS pipeline II=1 style=frp
+class TopK {
 	static_assert(clog2(N) <= std::numeric_limits<TO>::digits, "TO must represent class indices [0, N)");
 
-	// State
-	constexpr unsigned  STATE_CAPTURE = 0;
-	constexpr unsigned  STATE_EMIT    = 1;
-	static ap_uint<1>  state = STATE_CAPTURE;
-#pragma HLS reset variable=state
+	static constexpr unsigned  STATE_CAPTURE = 0;
+	static constexpr unsigned  STATE_EMIT    = 1;
 
-	static ap_uzint<clog2(N)>  idx = 0;
-	static ModCounter<K>  emit_cnt;
-#pragma HLS reset variable=idx
-#pragma HLS reset variable=emit_cnt
+	TI  topval[K];
+	TO  toplabels[K];
 
-	static TI  topval[K];
-	static TO  toplabels[K];
-#pragma HLS ARRAY_PARTITION variable=topval complete
-#pragma HLS ARRAY_PARTITION variable=toplabels complete
-#pragma HLS reset variable=topval off
-#pragma HLS reset variable=toplabels off
+public:
+	// The state the reset clears, the initializers are the reset values
+	struct {
+		ap_uint<1>  state = STATE_CAPTURE;
+		ap_uzint<clog2(N)>  idx = 0;
+		ModCounter<K>  emit_cnt;
+	}  rst;
 
-	if(state == STATE_CAPTURE) {
-		if(!src.empty()) {
+	void execute(
+		hls::stream<tensor<TI, PE>> &src,
+		hls::stream<tensor<TO,  1>> &dst
+	) {
+#pragma HLS pipeline II=1 style=frp
+#pragma HLS reset variable=rst
+#pragma HLS array_partition variable=topval complete
+#pragma HLS array_partition variable=toplabels complete
 
-			// Initialize on first block
-			if(idx == 0) {
-				for(unsigned  i = 0; i < K; i++) {
-#pragma HLS UNROLL
-					topval[i]    = std::numeric_limits<TI>::lowest();
-					toplabels[i] = 0;
+		if(rst.state == STATE_CAPTURE) {
+			if(!src.empty()) {
+
+				// Initialize on first block
+				if(rst.idx == 0) {
+					for(unsigned  i = 0; i < K; i++) {
+#pragma HLS unroll
+						topval[i]    = std::numeric_limits<TI>::lowest();
+						toplabels[i] = 0;
+					}
 				}
-			}
 
-			// Process PE elements in parallel
-			auto const  inElem = src.read();
-			for(unsigned  i = 0; i < PE; i++) {
-#pragma HLS UNROLL
-				TI const  val = inElem[i];
+				// Process PE elements in parallel
+				auto const  inElem = src.read();
+				for(unsigned  i = 0; i < PE; i++) {
+#pragma HLS unroll
+					TI const  val = inElem[i];
 
-				// Parallel comparison — buffer is ordered, smallest at index 0
-				bool  cmp[K+1];
-				for(unsigned  j = 0; j < K; j++) {
-#pragma HLS UNROLL
-					cmp[j] = val > topval[j];
-				}
-				cmp[K] = false;
+					// Parallel comparison — buffer is ordered, smallest at index 0
+					bool  cmp[K+1];
+					for(unsigned  j = 0; j < K; j++) {
+#pragma HLS unroll
+						cmp[j] = val > topval[j];
+					}
+					cmp[K] = false;
 
-				// Ordered insertion
-				for(unsigned  j = 0; j < K; j++) {
-#pragma HLS UNROLL
-					if(cmp[j]) {
-						if(cmp[j+1]) {
-							topval   [j] = topval   [j+1];
-							toplabels[j] = toplabels[j+1];
-						}
-						else {
-							topval   [j] = val;
-							toplabels[j] = idx + i;
+					// Ordered insertion
+					for(unsigned  j = 0; j < K; j++) {
+#pragma HLS unroll
+						if(cmp[j]) {
+							if(cmp[j+1]) {
+								topval   [j] = topval   [j+1];
+								toplabels[j] = toplabels[j+1];
+							}
+							else {
+								topval   [j] = val;
+								toplabels[j] = rst.idx + i;
+							}
 						}
 					}
 				}
-			}
 
-			if(idx != N-PE)  idx += PE;
-			else {
-				idx = 0;
-				state = STATE_EMIT;
+				if(rst.idx != N-PE)  rst.idx += PE;
+				else {
+					rst.idx = 0;
+					rst.state = STATE_EMIT;
+				}
 			}
 		}
-	}
-	else {
-		// Emit top labels in decreasing order (largest first)
-		dst.write(tensor<TO, 1>{toplabels[K-1]});
-		for(unsigned  i = K-1; i > 0; i--) {
-#pragma HLS UNROLL
-			toplabels[i] = toplabels[i-1];
+		else {
+			// Emit top labels in decreasing order (largest first)
+			dst.write(tensor<TO, 1>{toplabels[K-1]});
+			for(unsigned  i = K-1; i > 0; i--) {
+#pragma HLS unroll
+				toplabels[i] = toplabels[i-1];
+			}
+			if(rst.emit_cnt.tick())  rst.state = STATE_CAPTURE;
 		}
-		if(emit_cnt.tick())  state = STATE_CAPTURE;
 	}
-}
+
+}; // TopK
+
+} // namespace finn
 
 #endif

@@ -43,6 +43,8 @@
 #include "concat_top.hpp"
 #include "concat.hpp"
 
+static finn::Concat<NUM_FOLDS0, NUM_FOLDS1, NUM_FOLDS2, NUM_FOLDS3>  concat;
+
 
 void Testbench_concat(hls::stream<IN_TYPE0> &in0_V,
                       hls::stream<IN_TYPE1> &in1_V,
@@ -63,5 +65,6 @@ void Testbench_concat(hls::stream<IN_TYPE0> &in0_V,
 #pragma HLS aggregate variable=in3_V compact=bit
 #pragma HLS aggregate variable=out_V compact=bit
 
-StreamingConcat<NUM_FOLDS0, NUM_FOLDS1, NUM_FOLDS2, NUM_FOLDS3>(out_V, in0_V, in1_V, in2_V, in3_V);
+FINN_RESET(concat)
+	concat.execute(out_V, in0_V, in1_V, in2_V, in3_V);
 }
