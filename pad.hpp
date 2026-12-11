@@ -12,8 +12,33 @@
 
 #include "utils.hpp"
 
-namespace pad_detail {
+namespace finn {
 
+/**
+ * Padding as a kernel object: emits a frame of H x W pixels of CF channel
+ * folds each, spaced by SY rows and SX columns, framed by PAD_N, PAD_E,
+ * PAD_S and PAD_W positions of pad_val. The positions of the frame are the
+ * state the reset clears (rst); the top resets it by FINN_RESET (utils.hpp)
+ * before Vitis HLS 2025.2.
+ *
+ * execute() is the free-running kernel: per invocation, it writes one beat
+ * of the padded frame, a padding beat or the next input beat when available.
+ * Unless EAGER, the leading padding of a frame waits for its first input.
+ */
+template<
+	typename  T,	// beat type
+	unsigned  H,	// height of input feature map
+	unsigned  W,	// width of input feature map
+	unsigned  CF,	// channel fold (temporal, rather than spatial, factor of channel count)
+	unsigned  PAD_N,	// padding north
+	unsigned  PAD_E = PAD_N,	// padding east
+	unsigned  PAD_S = PAD_N,	// padding south
+	unsigned  PAD_W = PAD_E,	// padding west
+	unsigned  SY = 1,	// spacing of image rows (interior padding of SY-1 rows)
+	unsigned  SX = 1,	// spacing of image columns (interior padding of SX-1 columns)
+	bool      EAGER = true	// emit leading padding without waiting for input
+>
+class Pad {
 	/**
 	 * One axis of the padded frame: LEAD leading positions, N data positions
 	 * spaced by S (S-1 interior padding positions between neighbours) and
@@ -48,50 +73,36 @@ namespace pad_detail {
 			return  pos.tick();
 		}
 	};
-}
 
-template<
-	unsigned  H,	// height of input feature map
-	unsigned  W,	// width of input feature map
-	unsigned  CF,	// channel fold (temporal, rather than spatial, factor of channel count)
-	unsigned  PAD_N,	// padding north
-	unsigned  PAD_E = PAD_N,	// padding east
-	unsigned  PAD_S = PAD_N,	// padding south
-	unsigned  PAD_W = PAD_E,	// padding west
-	unsigned  SY = 1,	// spacing of image rows (interior padding of SY-1 rows)
-	unsigned  SX = 1,	// spacing of image columns (interior padding of SX-1 columns)
-	bool      EAGER = true,	// emit leading padding without waiting for input
-	typename  T
->
-void pad(
-	hls::stream<T> &src,
-	hls::stream<T> &dst,
-	T const &pad_val = T{0,}
-) {
+public:
+	// The state the reset clears, the initializers are the reset values
+	struct {
+		Axis<H, PAD_N, PAD_S, SY>  ya;
+		Axis<W, PAD_W, PAD_E, SX>  xa;
+		ModCounter<CF>  cf;
+		bool  lead = true;	// leading padding of the frame pending, only used if !EAGER
+	}  rst;
+
+	void execute(hls::stream<T> &src, hls::stream<T> &dst, T const &pad_val = T{0,}) {
 #pragma HLS function_instantiate variable=pad_val
 #pragma HLS pipeline II=1 style=flp
-	static pad_detail::Axis<H, PAD_N, PAD_S, SY>  ya;
-	static pad_detail::Axis<W, PAD_W, PAD_E, SX>  xa;
-	static ModCounter<CF>  cf;
-	static bool  lead = true;	// leading padding of the frame pending, only used if !EAGER
-#pragma HLS reset variable=ya
-#pragma HLS reset variable=xa
-#pragma HLS reset variable=cf
-#pragma HLS reset variable=lead
-
-	bool  wr = true;
-	if(!EAGER && lead) {
-		// Leading padding waits for the first input of the frame.
-		if(src.empty())  wr = false;
-		else             lead = false;
-	}
-	bool const  d = ya.data() && xa.data();
-	if(wr && d)  wr = !src.empty();
-	if(wr) {
-		dst.write(d? src.read() : pad_val);
-		if(cf.tick() && xa.tick() && ya.tick() && !EAGER)  lead = true;
+#pragma HLS reset variable=rst
+		bool  wr = true;
+		if(!EAGER && rst.lead) {
+			// Leading padding waits for the first input of the frame.
+			if(src.empty())  wr = false;
+			else             rst.lead = false;
+		}
+		bool const  d = rst.ya.data() && rst.xa.data();
+		if(wr && d)  wr = !src.empty();
+		if(wr) {
+			dst.write(d? src.read() : pad_val);
+			if(rst.cf.tick() && rst.xa.tick() && rst.ya.tick() && !EAGER)  rst.lead = true;
+		}
 	}
 
-} // pad()
+}; // Pad
+
+} // namespace finn
 
 #endif

@@ -44,12 +44,11 @@ node('finn-build || built-in') {
     ]){
         def run = { tcl -> sh("source ${env.HLS_ENV_SRC}; cd tb; vitis-run --mode hls --tcl ${tcl}") }
         parallel firstBranch: {
-            stage('MVAU')               { run 'mvau.tcl' }
-            stage('VVAU')               { run 'vvau.tcl' }
             stage('DOTP')               { run 'dotp.tcl' }
         }, secondBranch: {
             stage('POOL')               { run 'pool.tcl' }
             stage('INPUT GEN')          { run 'input_gen.tcl' }
+            stage('COMPOSE')            { run 'compose.tcl' }
             stage('WINDOW')             { run 'window.tcl' }
         }, thirdBranch: {
             stage('DWC')                { run 'dwc.tcl' }
@@ -58,7 +57,6 @@ node('finn-build || built-in') {
             stage('DUP')                { run 'dup.tcl' }
         }, fourthBranch: {
             stage('ELTWISE')            { run 'eltwise.tcl' }
-            stage('CHANNELWISE OP')     { run 'channelwise_op.tcl' }
             stage('SOFTMAX')            { run 'softmax.tcl' }
             stage('LAYERNORM')          { run 'layernorm.tcl' }
         }, fifthBranch: {
@@ -68,11 +66,11 @@ node('finn-build || built-in') {
             stage('THRESHOLDING')       { run 'thresholding.tcl' }
         }, sixthBranch: {
             stage('PAD')                { run 'pad.tcl' }
-            stage('DECONV')             { run 'deconv.tcl' }
-            stage('DECONV 2D')          { run 'deconv2d.tcl' }
             stage('FLATTEN')            { run 'flatten.tcl' }
         }, seventhBranch: {
+            stage('LAST MARKER')        { run 'last_marker.tcl' }
             stage('CHECKSUM')           { run 'checksum.tcl' }
+            stage('DMA')                { run 'dma.tcl' }
             stage('QDMA')               { run 'qdma_stream.tcl' }
         }
     }

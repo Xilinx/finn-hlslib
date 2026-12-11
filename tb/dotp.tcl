@@ -5,9 +5,8 @@
 # Unit test of dotp() and dotp_dw(): csim of all configurations of
 # dotp_top.hpp with the first project, synthesis and cosim of each top.
 #
-#  Env: DOTP_CFGS  tops as cfg[:legacy|:composite] (see dotp_top.hpp), legacy
-#                  selecting the Matrix_/Vector_Vector_Activate_Batch
-#                  reference, composite the input_gen<> replay with dotp(),
+#  Env: DOTP_CFGS  tops as cfg[:composite] (see dotp_top.hpp), composite
+#                  selecting the input_gen<> replay with dotp(),
 #                  default: dense and depthwise, streamed and embedded,
 #                  PE/SIMD/SF/NF 1 and > 1, XNOR popcount, bipolar x int,
 #                  LUT and DSP MACs, single-beat dot products

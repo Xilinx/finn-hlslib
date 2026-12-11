@@ -14,104 +14,120 @@
 #include <hls_math.h>
 
 
-template<
-	unsigned  N,     // size of feature vector
-	typename  TI,    // [inferred] feature data type
-	typename  TS,    // [inferred] sum data type
-	unsigned  SIMD,  // [inferred] feature parallelism
-	typename  F_PRE  // [inferred] functor for feature refinement prior to accumulation: (TI) -> TS
->
-static void sum_statistics(
-	hls::stream<tensor<TI, SIMD>> &src,
-	hls::stream<tensor<TI, SIMD>> &dst,
-	hls::stream<TS>               &sum,
-	F_PRE && fpre
-){
-#pragma HLS function_instantiate variable=fpre
-#pragma HLS pipeline II=1 style=frp
-	static_assert(N%SIMD == 0, "SIMD parallelism must divide vector length.");
-	constexpr size_t  NN = N / SIMD;
+namespace finn {
+namespace detail {
+namespace layernorm {
 
-	static ModCounter<NN>  count;
-	static TS  accu = TS(0);
-#pragma HLS reset variable=count
-#pragma HLS reset variable=accu
+	/** State of a statistics stage, which the reset clears. */
+	template<unsigned  NN, typename  TS>
+	struct sum_state {
+		ModCounter<NN>  count;
+		TS  accu = TS(0);
+	};
 
-	if(!src.empty()){
-		tensor<TI, SIMD> const  x = src.read();
-		tensor<TS, SIMD>  t;
+	/** State of a normalization stage, which the reset clears. */
+	template<unsigned  NN>
+	struct norm_state {
+		ModCounter<NN>  count;
+		bool  valid = false;
+	};
 
-		// Bypass
-		dst.write(x);
+	/**
+	 * Statistics stage: forwards the vectors of N/SIMD beats and writes the
+	 * sum of fpre over each.
+	 */
+	template<
+		unsigned  NN,    // beats per feature vector
+		typename  TI,    // [inferred] feature data type
+		typename  TS,    // [inferred] sum data type
+		unsigned  SIMD,  // [inferred] feature parallelism
+		typename  F_PRE  // [inferred] functor for feature refinement prior to accumulation: (TI) -> TS
+	>
+	void sum_statistics(
+		sum_state<NN, TS> &st,
+		hls::stream<tensor<TI, SIMD>> &src,
+		hls::stream<tensor<TI, SIMD>> &dst,
+		hls::stream<TS>               &sum,
+		F_PRE && fpre
+	){
+#pragma HLS inline
+		if(!src.empty()){
+			tensor<TI, SIMD> const  x = src.read();
+			tensor<TS, SIMD>  t;
 
-		// Statistics Accumulation
-		for(size_t  i = 0; i < SIMD; i++) {
+			// Bypass
+			dst.write(x);
+
+			// Statistics Accumulation
+			for(size_t  i = 0; i < SIMD; i++) {
 #pragma HLS unroll
-			t[i] = fpre(x[i]);
-		}
-		accu += t.reduce([](TS const &a, TS const &b) -> TS { return  a+b; });
-		if(count.tick()) {
-			sum.write(accu);
-			accu = TS(0);
+				t[i] = fpre(x[i]);
+			}
+			st.accu += t.reduce([](TS const &a, TS const &b) -> TS { return  a+b; });
+			if(st.count.tick()) {
+				sum.write(st.accu);
+				st.accu = TS(0);
+			}
 		}
 	}
 
-} // sum_statistics()
-
-template<
-	unsigned  N,     // size of feature vector
-	typename  TI,    // [inferred] input feature data type
-	typename  TN,    // [inferred] norm data type
-	typename  TO,    // [inferred] normalized output feature data type
-	unsigned  SIMD,  // [inferred] feature parallelism
-	typename  F_NORM // [inferred] functor for feature normalization: (TI, TN) -> TO
->
-static void normalize(
-	hls::stream<tensor<TI, SIMD>> &src,
-	hls::stream<TN>               &norm,
-	hls::stream<tensor<TO, SIMD>> &dst,
-	F_NORM &&fnorm
-) {
-#pragma HLS function_instantiate variable=fnorm
-#pragma HLS pipeline II=1 style=frp
-	static_assert(N%SIMD == 0, "SIMD parallelism must divide vector length.");
-	constexpr size_t  NN = N / SIMD;
-
-	static ModCounter<NN>  count;
-	static bool  valid = false;
-	static TN  nrm;
-#pragma HLS reset variable=count
-#pragma HLS reset variable=valid
-#pragma HLS reset variable=nrm off
-
-	if(!valid)  valid = norm.read_nb(nrm);
-	if(valid && !src.empty()){
-		tensor<TI, SIMD> const  x = src.read();
-		tensor<TO, SIMD>  y;
-		for(unsigned i=0; i<SIMD; i++) {
-#pragma HLS UNROLL
-			y[i] = fnorm(x[i], nrm);
+	/**
+	 * Normalization stage: applies fnorm with the norm of each vector, read
+	 * before its first beat into nrm (no reset: valid by st.valid).
+	 */
+	template<
+		unsigned  NN,    // beats per feature vector
+		typename  TI,    // [inferred] input feature data type
+		typename  TN,    // [inferred] norm data type
+		typename  TO,    // [inferred] normalized output feature data type
+		unsigned  SIMD,  // [inferred] feature parallelism
+		typename  F_NORM // [inferred] functor for feature normalization: (TI, TN) -> TO
+	>
+	void normalize(
+		norm_state<NN> &st,
+		TN &nrm,
+		hls::stream<tensor<TI, SIMD>> &src,
+		hls::stream<TN>               &norm,
+		hls::stream<tensor<TO, SIMD>> &dst,
+		F_NORM &&fnorm
+	) {
+#pragma HLS inline
+		if(!st.valid)  st.valid = norm.read_nb(nrm);
+		if(st.valid && !src.empty()){
+			tensor<TI, SIMD> const  x = src.read();
+			tensor<TO, SIMD>  y;
+			for(unsigned i=0; i<SIMD; i++) {
+#pragma HLS unroll
+				y[i] = fnorm(x[i], nrm);
+			}
+			dst.write(y);
+			if(st.count.tick())  st.valid = false;
 		}
-		dst.write(y);
-		if(count.tick())  valid = false;
 	}
 
-} // normalize()
+} // namespace layernorm
+} // namespace detail
+} // namespace finn
 
+namespace finn {
 
+/**
+ * Layer normalization as a kernel object: a dataflow pipeline of two
+ * diamonds, mean normalization and variance normalization, each of a
+ * statistics stage, a bypass and a normalization stage. The bypasses and
+ * the norm registers are members without a reset; the counters,
+ * accumulators and valid flags of the stages are the state the reset
+ * clears (rst), each stage resetting its part (Vitis HLS 2025.2 and later).
+ * The top resets rst by FINN_RESET (utils.hpp) before 2025.2.
+ */
 template<
 	unsigned  N,
 	typename  TI,
 	typename  TO,
 	unsigned  SIMD
 >
-void layernorm(
-	hls::stream<tensor<TI, SIMD>> &src,
-	hls::stream<tensor<TO, SIMD>> &dst,
-	TO const eps = 1e-5f
-){
-#pragma HLS function_instantiate variable=eps
-#pragma HLS DATAFLOW disable_start_propagation
+class LayerNorm {
+	static_assert(N%SIMD == 0, "SIMD parallelism must divide vector length.");
 
 	//-----------------------------------------------------------------------
 	// Derive Types for Intermediates:
@@ -143,43 +159,78 @@ void layernorm(
 
 	//-----------------------------------------------------------------------
 	// Derive Needed Stream Depths
-	constexpr size_t  NN = N / SIMD;
-	constexpr size_t  STATISTICS_LATENCY_DIAMOND_0 = 30; // worst seen so far after synthesis: 26;
-	constexpr size_t  STATISTICS_LATENCY_DIAMOND_1 = 90; // worst seen so far after synthesis: 82;
-	constexpr size_t  BYPASS_DEPTH_0 = NN + STATISTICS_LATENCY_DIAMOND_0;
-	constexpr size_t  BYPASS_DEPTH_1 = NN + STATISTICS_LATENCY_DIAMOND_1;
+	static constexpr size_t  NN = N / SIMD;
+	static constexpr size_t  STATISTICS_LATENCY_DIAMOND_0 = 30; // worst seen so far after synthesis: 26;
+	static constexpr size_t  STATISTICS_LATENCY_DIAMOND_1 = 90; // worst seen so far after synthesis: 82;
+	static constexpr size_t  BYPASS_DEPTH_0 = NN + STATISTICS_LATENCY_DIAMOND_0;
+	static constexpr size_t  BYPASS_DEPTH_1 = NN + STATISTICS_LATENCY_DIAMOND_1;
 
-	//-----------------------------------------------------------------------
 	// First Diamond for Means Normalization
-	static hls::stream<tensor<TI, SIMD>>  bypass0;
-#pragma HLS stream variable=bypass0 depth=BYPASS_DEPTH_0
-	static hls::stream<TS>  sum0;
-#pragma HLS stream variable=sum0 depth=2
-	static hls::stream<tensor<TN, SIMD>> norm0;
-#pragma HLS stream variable=norm0 depth=2
-
-	sum_statistics<N>(
-		src, bypass0, sum0,
-		[](TI const &x) -> TS { return  TS(x); }
-	);
-	normalize<N>(
-		bypass0, sum0, norm0,
-		[](TI const &x, TS const &m) -> TN { return  TN(N*x) - TN(m); }
-	);
-
-	//-----------------------------------------------------------------------
+	hls::stream<tensor<TI, SIMD>>  bypass0;
+	hls::stream<TS>  sum0;
+	hls::stream<tensor<TN, SIMD>>  norm0;
+	TS  nrm0;	// no reset: valid by rst.norm0.valid
 	// Second Diamond for Variance Normalization
-	static hls::stream<tensor<TN, SIMD>>  bypass1;
+	hls::stream<tensor<TN, SIMD>>  bypass1;
+	hls::stream<TQS>  sum1;
+	hls::stream<TO>  coeff1;
+	TO  nrm1;	// no reset: valid by rst.norm1.valid
+
+public:
+	// The state the reset clears, per stage; the initializers are the reset values
+	struct {
+		detail::layernorm::sum_state<NN, TS>  sum0;
+		detail::layernorm::norm_state<NN>  norm0;
+		detail::layernorm::sum_state<NN, TQS>  sum1;
+		detail::layernorm::norm_state<NN>  norm1;
+	}  rst;
+
+	void execute(
+		hls::stream<tensor<TI, SIMD>> &src,
+		hls::stream<tensor<TO, SIMD>> &dst,
+		TO const eps = 1e-5f
+	) {
+#pragma HLS function_instantiate variable=eps
+#pragma HLS dataflow disable_start_propagation
+#pragma HLS stream variable=bypass0 depth=BYPASS_DEPTH_0
+#pragma HLS stream variable=sum0 depth=2
+#pragma HLS stream variable=norm0 depth=2
 #pragma HLS stream variable=bypass1 depth=BYPASS_DEPTH_1
-	static hls::stream<TQS>  sum1;
 #pragma HLS stream variable=sum1 depth=2
-	static hls::stream<TO>  coeff1;
 #pragma HLS stream variable=coeff1 depth=2
-	sum_statistics<N>(
-		norm0, bypass1, sum1,
-		[](TN const &x) -> TQS { return  TQS(x*x); }
-	);
-	[](hls::stream<TQS> &src, hls::stream<TO> &dst, TO const  eps) {
+		sum0_stage(src);
+		norm0_stage();
+		sum1_stage();
+		coeff1_stage(eps);
+		norm1_stage(dst);
+	}
+
+private:
+	void sum0_stage(hls::stream<tensor<TI, SIMD>> &src) {
+#pragma HLS pipeline II=1 style=frp
+#pragma HLS reset variable=rst.sum0
+		detail::layernorm::sum_statistics(
+			rst.sum0, src, bypass0, sum0,
+			[](TI const &x) -> TS { return  TS(x); }
+		);
+	}
+	void norm0_stage() {
+#pragma HLS pipeline II=1 style=frp
+#pragma HLS reset variable=rst.norm0
+		detail::layernorm::normalize(
+			rst.norm0, nrm0, bypass0, sum0, norm0,
+			[](TI const &x, TS const &m) -> TN { return  TN(N*x) - TN(m); }
+		);
+	}
+	void sum1_stage() {
+#pragma HLS pipeline II=1 style=frp
+#pragma HLS reset variable=rst.sum1
+		detail::layernorm::sum_statistics(
+			rst.sum1, norm0, bypass1, sum1,
+			[](TN const &x) -> TQS { return  TQS(x*x); }
+		);
+	}
+	void coeff1_stage(TO const  eps) {
 #pragma HLS function_instantiate variable=eps
 		// One rsqrt per vector: keep this unpipelined. II=NN lets the tool
 		// stretch the latency to ~NN cycles (Vitis HLS 2026.1: 38+NN), which
@@ -187,13 +238,19 @@ void layernorm(
 		// the throughput from N/SIMD = 64 upwards.
 #pragma HLS pipeline off
 		constexpr TO  INVN = TO(1) / N;
-		if(!src.empty())  dst.write(hls::rsqrt(INVN * TO(src.read()) + eps));
-	}(sum1, coeff1, eps);
-	normalize<N>(
-		bypass1, coeff1, dst,
-		[](TN const &x, TO const &m) -> TO { return  m * TO(x); }
-	);
+		if(!sum1.empty())  coeff1.write(hls::rsqrt(INVN * TO(sum1.read()) + eps));
+	}
+	void norm1_stage(hls::stream<tensor<TO, SIMD>> &dst) {
+#pragma HLS pipeline II=1 style=frp
+#pragma HLS reset variable=rst.norm1
+		detail::layernorm::normalize(
+			rst.norm1, nrm1, bypass1, coeff1, dst,
+			[](TN const &x, TO const &m) -> TO { return  m * TO(x); }
+		);
+	}
 
-} // layernorm()
+}; // LayerNorm
+
+} // namespace finn
 
 #endif

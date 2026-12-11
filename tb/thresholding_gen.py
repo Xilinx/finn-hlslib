@@ -160,8 +160,8 @@ def main():
                         data[p, (row << s) + k] = th[t, f_ * pe + p, idx] if idx < n else zero
         inits.append(
             "template<> struct thresh_init<%d> {\n"
-            "\tstatic stage_rom<TT, PE, %d> const &data() {\n"
-            "\t\tstatic stage_rom<TT, PE, %d> const  d = {%s};\n"
+            "\tstatic finn::stage_rom<TT, PE, %d> const &data() {\n"
+            "\t\tstatic finn::stage_rom<TT, PE, %d> const  d = {%s};\n"
             "\t\treturn  d;\n"
             "\t}\n"
             "};\n" % (s, d, d, c_list(data, fmt))
@@ -196,14 +196,14 @@ using TO = %s;
 #define THRESHOLDING_SEL  %d
 #define THRESHOLDING_CFG  %d
 #if THRESHOLDING_CFG
-using cfg_t = thresholding_cfg<N, C, PE, TT, SETS>;
-constexpr unsigned  NB = %d, PB = %d, FB = %d, AW = thresholding_addr_bits(N, C, PE, SETS);
+using cfg_t = finn::thresholding_cfg<N, C, PE, TT, SETS>;
+constexpr unsigned  NB = %d, PB = %d, FB = %d, AW = finn::thresholding_addr_bits(N, C, PE, SETS);
 #endif
 
 void thresholding_top(
 	hls::stream<tensor<TI, PE>> &src,
 #if THRESHOLDING_SEL
-	hls::stream<thresholding_set_t<SETS>> &sel,
+	hls::stream<finn::thresholding_set_t<SETS>> &sel,
 #endif
 	hls::stream<tensor<TO, PE>> &dst
 #if THRESHOLDING_CFG

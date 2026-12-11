@@ -4,7 +4,7 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * @brief	Testbench for input_gen<> with pooling loop nests.
+ * @brief	Testbench for finn::InputGen with pooling loop nests.
  *
  * Streams several frames back-to-back and checks the emitted window
  * sequence (data and window-completion marker) against the loop nest, that
@@ -27,8 +27,10 @@ struct Geometry {
 	static constexpr unsigned  IN_PER_FRAME  = H*W*CF;
 	static constexpr unsigned  OUT_PER_FRAME = OH*OW*CF*KH*KW;
 
+	using  kernel_t = finn::InputGen<val_t, 2, H*W*CF, OH, SH*W*CF, OW, SW*CF, CF, 1, KH, W*CF, KW, CF>;
+	static kernel_t  gen;	// one object per geometry
 	static void dut(hls::stream<val_t> &src, hls::stream<flit_t<val_t>> &dst) {
-		input_gen<2, H*W*CF, OH, SH*W*CF, OW, SW*CF, CF, 1, KH, W*CF, KW, CF>(src, dst);
+		gen.execute(src, dst);
 	}
 
 	template<typename F>
@@ -79,6 +81,8 @@ struct Geometry {
 
 	static unsigned check(char const *name) { return  check(name, dut); }
 };
+template<unsigned H, unsigned W, unsigned CF, unsigned KH, unsigned KW, unsigned SH, unsigned SW>
+typename Geometry<H, W, CF, KH, KW, SH, SW>::kernel_t  Geometry<H, W, CF, KH, KW, SH, SW>::gen;
 
 /** The output scatter top: the reordered elements, all input consumed. */
 unsigned check_scatter(char const *name) {

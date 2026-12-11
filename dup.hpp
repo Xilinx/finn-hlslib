@@ -10,60 +10,62 @@
 #define DUP_HPP
 
 #include <hls_stream.h>
+#include <initializer_list>
 #include <utility>
 
 
-//---------------------------------------------------------------------------
-// Variadic dup() implementation with destination streams as parameter pack.
+namespace finn {
 
-// Main dup implementation.
-template<
-	typename    TI, // [inferred] Type carried on input stream
-	typename... TO  // [inferred] Types carried on output streams, must be assignable from TI
->
-void StreamingDup(
-	hls::stream<TI>    &src,
-	hls::stream<TO>&... dst
-){
-#pragma HLS pipeline II=1 style=flp
-
-	if(!src.empty()) {
-		TI const  x = src.read();
-		(void)std::initializer_list<int>{(dst.write(x), 0)...};
-	}
-}
-
-//---------------------------------------------------------------------------
-// Adapter to facilitate the use of an array of destination streams.
-
-// Indirection to unpack array into a list of arguments.
-namespace {
+/**
+ * Stream duplication: per invocation, reads one element when available and
+ * writes it to every destination. No state, so no rst; FINN_RESET is not
+ * needed.
+ */
+class Dup {
+public:
+	/** Destinations as a parameter pack. */
 	template<
-		typename       TI,
-		typename       TO,
-		std::size_t... Idxs
+		typename    TI, // Type carried on input stream
+		typename... TO  // Types carried on output streams, must be assignable from TI
 	>
-	void StreamingDup0(
+	void execute(
+		hls::stream<TI>    &src,
+		hls::stream<TO>&... dst
+	) {
+#pragma HLS pipeline II=1 style=flp
+		if(!src.empty()) {
+			TI const  x = src.read();
+			(void)std::initializer_list<int>{(dst.write(x), 0)...};
+		}
+	}
+
+	/** An array of N destinations of the same type. */
+	template<
+		typename     TI, // Type carried on input stream
+		typename     TO, // Type carried on output streams, must be assignable from TI
+		std::size_t  N   // Number of output streams
+	>
+	void execute(
 		hls::stream<TI>  &src,
-		hls::stream<TO> (&dst)[sizeof...(Idxs)],
-		std::index_sequence<Idxs...>
+		hls::stream<TO> (&dst)[N]
 	) {
 #pragma HLS inline
-		StreamingDup(src, dst[Idxs]...);
+		execute_array(src, dst, std::make_index_sequence<N>());
 	}
-}
 
-template<
-	typename     TI, // [inferred] Type carried on input stream
-	typename     TO, // [inferred] Type carried on output streams, must be assignable from TI
-	std::size_t  N   // [inferred] Number of output streams
->
-void StreamingDup(
-	hls::stream<TI>  &src,
-	hls::stream<TO> (&dst)[N]
-) {
+private:
+	template<typename  TI, typename  TO, std::size_t... IDXS>
+	void execute_array(
+		hls::stream<TI>  &src,
+		hls::stream<TO> (&dst)[sizeof...(IDXS)],
+		std::index_sequence<IDXS...>
+	) {
 #pragma HLS inline
-	StreamingDup0(src, dst, std::make_index_sequence<N>());
-}
+		execute(src, dst[IDXS]...);
+	}
+
+}; // Dup
+
+} // namespace finn
 
 #endif

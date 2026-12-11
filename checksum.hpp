@@ -37,6 +37,8 @@
 
 #include <hls_stream.h>
 #include <ap_int.h>
+#include <utility>
+#include "utils.hpp"
 
 
 /**
@@ -44,7 +46,8 @@
  * N words further subdivided into K subwords.
  *
  * Free-running, function-pipelined: processes one word per invocation.
- * Uses static state to track the frame position and running checksum.
+ * The frame position and the running checksum are the state the reset
+ * clears (rst) of the kernel object finn::Checksum.
  *
  *	- Subword slicing can be customized typically by using a lambda.
  *	  The provided DefaultSubwordSlicer assumes an `ap_(u)int`-like word
@@ -61,6 +64,8 @@
  *	- A checksum is emitted for each completed frame. It is the concatenation
  *	  of an 8-bit (modulo 256) frame counter and the 24-bit frame checksum.
  */
+namespace finn {
+
 template<typename T, unsigned K> class DefaultSubwordSlicer {
 	static_assert(T::width%K == 0, "Word size must be subword multiple.");
 	static constexpr unsigned  W = T::width/K;
@@ -71,65 +76,76 @@ public:
 	}
 };
 
+
+/**
+ * Checksum as a kernel object (see above). The top resets its state (rst)
+ * by FINN_RESET (utils.hpp) before Vitis HLS 2025.2.
+ */
 template<
   unsigned N,	// number of data words in a frame
   unsigned K,	// subword count per data word
   typename T,	// type of stream-carried data words
   typename F = DefaultSubwordSlicer<T, K>	// f(T(), j) to extract subwords
 >
-void checksum(
-	hls::stream<T> &src,
-	hls::stream<T> &dst,
-	ap_uint<32>    &chk,
-	ap_uint<1>     drain,	// drain data after checksuming without forward to `dst`
-	F&& f = F()
-) {
+class Checksum {
+public:
+	// The state the reset clears, the initializers are the reset values
+	struct {
+		ap_uint<2>  coeff[3] = { 1, 2, 3 };
+		ap_uint<24>  s = 0;
+		unsigned  i = 0;
+		ap_uint<8>  cnt = 0;
+	}  rst;
+
+	void execute(
+		hls::stream<T> &src,
+		hls::stream<T> &dst,
+		ap_uint<32>    &chk,
+		ap_uint<1>     drain,	// drain data after checksuming without forward to `dst`
+		F&& f = F()
+	) {
 #pragma HLS pipeline II=1 style=flp
+#pragma HLS reset variable=rst
 
-	static ap_uint<2>  coeff[3] = { 1, 2, 3 };
-#pragma HLS reset variable=coeff
-	static ap_uint<24>  s = 0;
-#pragma HLS reset variable=s
-	static unsigned  i = 0;
-#pragma HLS reset variable=i
-	static ap_uint<8>  cnt = 0;
-#pragma HLS reset variable=cnt
+		T  x;
+		if(!src.read_nb(x))  return;
 
-	T  x;
-	if(!src.read_nb(x))  return;
+		// Pass-thru copy
+		if(!drain)  dst.write(x);
 
-	// Pass-thru copy
-	if(!drain)  dst.write(x);
-
-	// Actual checksum update
-	for(unsigned  j = 0; j < K; j++) {
+		// Actual checksum update
+		for(unsigned  j = 0; j < K; j++) {
 #pragma HLS unroll
-		auto const   v0 = f(x, j);
-		constexpr unsigned  W = 1 + (decltype(v0)::width-1)/23;
-		ap_uint<W*23>  v = v0;	// Expand to width as multiple of 23
-		ap_uint<  23>  w = 0;	// XOR across all 23-bit slices
-		for(unsigned  k = 0; k < W; k++) {
-			w ^= v(23*(k+1)-1, 23*k);
+			auto const   v0 = f(x, j);
+			constexpr unsigned  W = 1 + (decltype(v0)::width-1)/23;
+			ap_uint<W*23>  v = v0;	// Expand to width as multiple of 23
+			ap_uint<  23>  w = 0;	// XOR across all 23-bit slices
+			for(unsigned  k = 0; k < W; k++) {
+				w ^= v(23*(k+1)-1, 23*k);
+			}
+			rst.s += (rst.coeff[j%3][1]? (w, ap_uint<1>(0)) : ap_uint<24>(0)) + (rst.coeff[j%3][0]? w : ap_uint<23>(0));
 		}
-		s += (coeff[j%3][1]? (w, ap_uint<1>(0)) : ap_uint<24>(0)) + (coeff[j%3][0]? w : ap_uint<23>(0));
-	}
 
-	// Re-align coefficients
-	for(unsigned  j = 0; j < 3; j++) {
+		// Re-align coefficients
+		for(unsigned  j = 0; j < 3; j++) {
 #pragma HLS unroll
-		ap_uint<3> const  cc = coeff[j] + ap_uint<3>(K%3);
-		coeff[j] = cc(1, 0) + cc[2];
+			ap_uint<3> const  cc = rst.coeff[j] + ap_uint<3>(K%3);
+			rst.coeff[j] = cc(1, 0) + cc[2];
+		}
+
+		// Frame counter & checksum output at end of frame
+		if(++rst.i == N) {
+			chk = (rst.cnt++, rst.s);
+			rst.s = 0;
+			rst.i = 0;
+			rst.coeff[0] = 1;
+			rst.coeff[1] = 2;
+			rst.coeff[2] = 3;
+		}
 	}
 
-	// Frame counter & checksum output at end of frame
-	if(++i == N) {
-		chk = (cnt++, s);
-		s = 0;
-		i = 0;
-		coeff[0] = 1;
-		coeff[1] = 2;
-		coeff[2] = 3;
-	}
-}
+}; // Checksum
+
+} // namespace finn
 
 #endif // CHECKSUM_HPP

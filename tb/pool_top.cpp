@@ -37,8 +37,13 @@
 #include "input_gen.hpp"
 #include "pool.hpp"
 
+// loop nest: ho, wo, cf, kh, kw
+static finn::InputGen<vec_t, 2, H*W*CF, HO, S*W*CF, WO, S*CF, CF, 1, K, W*CF, K, CF>  windows;
+static finn::Pool<finn::MaxPool<vec_t>>  pooling;
+
 // Sliding-window max pooling as composed by FINN's Pool_hls:
-// input_gen<> streams each window (flit_t marks its last element) into pool<F>.
+// finn::InputGen streams each window (flit_t marks its last element) into
+// finn::Pool.
 void pool_top(
 	hls::stream<vec_t> &src,
 	hls::stream<vec_t> &dst
@@ -47,7 +52,8 @@ void pool_top(
 #pragma HLS dataflow disable_start_propagation
 	static hls::stream<flit_t<vec_t>>  feed("feed");
 #pragma HLS stream depth=2 variable=feed
-	// loop nest: ho, wo, cf, kh, kw
-	input_gen<2, H*W*CF, HO, S*W*CF, WO, S*CF, CF, 1, K, W*CF, K, CF>(src, feed);
-	pool<MaxPool<vec_t>>(feed, dst);
+FINN_RESET(windows)
+FINN_RESET(pooling)
+	windows.execute(src, feed);
+	pooling.execute(feed, dst);
 }

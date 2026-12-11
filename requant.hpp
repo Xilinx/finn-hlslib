@@ -41,10 +41,12 @@
 #include <hls_stream.h>
 #include <hls_math.h>
 
+namespace finn {
+
 /**
  * Per-channel requantization parameters.
  *
- * Layout [PE][NF] matches ThresholdsActivation convention: PE is
+ * Layout [PE][NF] matches the thresholding convention: PE is
  * the first index so that ARRAY_PARTITION on dim=1 yields full
  * parallelism across the PE lanes.
  *
@@ -57,11 +59,14 @@ struct RequantParams {
 	float  biases[PE][NF];
 };
 
+
 /**
- * Requantization function (function-pipelined).
+ * Requantization as a kernel object (function-pipelined):
  *
  * Computes  out = clip(round(in * scale + bias), MIN, MAX)
- * for each PE lane independently.
+ * for each PE lane independently. The channel fold is the state the reset
+ * clears (rst); the top resets it by FINN_RESET (utils.hpp) before Vitis
+ * HLS 2025.2.
  *
  * @tparam NumChannels  Total number of channels
  * @tparam PE           Number of channels processed in parallel
@@ -69,40 +74,51 @@ struct RequantParams {
  * @tparam MAX          Saturation maximum (inclusive)
  * @tparam TI           Input element type
  * @tparam TO           Output element type
- *
- * @param in            Input stream
- * @param out           Output stream
- * @param params        Per-channel scale and bias parameters
  */
 template<
 	unsigned NumChannels, unsigned PE,
 	int MIN, int MAX,
 	typename TI, typename TO>
-void Requant_Batch(
-	hls::stream<tensor<TI, PE>> &in,
-	hls::stream<tensor<TO, PE>> &out,
-	RequantParams<NumChannels/PE, PE> const &params
-) {
-#pragma HLS pipeline II=1 style=flp
-	constexpr unsigned  NF = NumChannels / PE;
-	static unsigned  nf = 0;
-#pragma HLS reset variable=nf
+class Requant {
+	static constexpr unsigned  NF = NumChannels / PE;
 
-	if(!in.empty()) {
-		auto const  x = in.read();
-		tensor<TO, PE>  y;
-		for(unsigned  pe = 0; pe < PE; pe++) {
-#pragma HLS UNROLL
-			float  scaled = float(x[pe]) * params.scales[pe][nf]
-			              + params.biases[pe][nf];
-			int  rounded = int(hls::lrintf(scaled));
-			if(rounded < MIN)  rounded = MIN;
-			if(rounded > MAX)  rounded = MAX;
-			y[pe] = TO(rounded);
+public:
+	// The state the reset clears, the initializers are the reset values
+	struct {
+		unsigned  nf = 0;
+	}  rst;
+
+	/**
+	 * @param in            Input stream
+	 * @param out           Output stream
+	 * @param params        Per-channel scale and bias parameters
+	 */
+	void execute(
+		hls::stream<tensor<TI, PE>> &in,
+		hls::stream<tensor<TO, PE>> &out,
+		RequantParams<NF, PE> const &params
+	) {
+#pragma HLS pipeline II=1 style=flp
+#pragma HLS reset variable=rst
+		if(!in.empty()) {
+			auto const  x = in.read();
+			tensor<TO, PE>  y;
+			for(unsigned  pe = 0; pe < PE; pe++) {
+#pragma HLS unroll
+				float  scaled = float(x[pe]) * params.scales[pe][rst.nf]
+				              + params.biases[pe][rst.nf];
+				int  rounded = int(hls::lrintf(scaled));
+				if(rounded < MIN)  rounded = MIN;
+				if(rounded > MAX)  rounded = MAX;
+				y[pe] = TO(rounded);
+			}
+			out.write(y);
+			if(++rst.nf == NF)  rst.nf = 0;
 		}
-		out.write(y);
-		if(++nf == NF)  nf = 0;
 	}
-}
+
+}; // Requant
+
+} // namespace finn
 
 #endif // REQUANT_HPP

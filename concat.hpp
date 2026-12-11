@@ -37,51 +37,24 @@
  *
  *  \file concat.hpp
  *
- *  This file defines template functions
- *	of a channel concatenation operation.
+ *  This file defines the channel concatenation kernel finn::Concat.
  *
  *******************************************************************************/
+
+#ifndef CONCAT_HPP
+#define CONCAT_HPP
 
 #include <hls_stream.h>
 #include <ap_int.h>
 #include <algorithm>
+#include <initializer_list>
 
 #include "tensor.hpp"
 
 
-/** For inputs of the same datatype */
-template<
-	unsigned...  C,
-	unsigned  N,
-	typename  TO,
-	typename  TI
->
-void StreamingConcat(
-	hls::stream<TO> &dst,
-	hls::stream<TI> (&src)[N]
-) {
-	static_assert(sizeof...(C) == N, "Number of channel counts must match number of sources.");
-	static_assert(std::min({C...}) > 0, "Cannot have a zero channel count.");
-	static unsigned const  CNT_INIT[N] = { (C-2)... };
-	static ap_uint<clog2(N)>                    sel = 0;
-	static ap_int<1+clog2(std::max({C...})-1)>  cnt = CNT_INIT[0];
-#pragma HLS reset variable=sel
-#pragma HLS reset variable=cnt
-
-#pragma HLS pipeline II=1 style=flp
-	TO  y;
-	if(src[sel].read_nb(y)) {
-		dst.write(y);
-		if(cnt >= 0)  cnt--;
-		else {
-			sel = (sel == N-1)? decltype(sel)(0) : decltype(sel)(sel+1);
-			cnt = CNT_INIT[sel];
-		}
-	}
-
-} // StreamingConcat()
-
-namespace {
+namespace finn {
+namespace detail {
+namespace concat {
 	/** Type conversion between tensors */
 	template<typename TI, typename TO, unsigned N>
 	void convert_tensor(tensor<TI, N> const &src, tensor<TO, N> &dst){
@@ -131,37 +104,79 @@ namespace {
 			}
 		}
 	};
-}
+} // namespace concat
+} // namespace detail
+} // namespace finn
 
-/** For inputs of different datatypes */
-template<
-	unsigned...  C,
-	typename     TO,
-	typename...  TI
->
-void StreamingConcat(
-	hls::stream<TO>    &dst,
-	hls::stream<TI>&... src
-) {
-	constexpr unsigned  N = sizeof...(TI);
-	static_assert(sizeof...(C) == N, "Number of channel counts must match number of sources.");
+namespace finn {
+
+/**
+ * Channel concatenation as a kernel object: forwards C[0] beats of the
+ * first source, then C[1] of the second and so on, round-robin. The source
+ * selection and its beat counter are the state the reset clears (rst); the
+ * top resets it by FINN_RESET (utils.hpp) before Vitis HLS 2025.2.
+ * execute() takes an array of sources of the same type or a pack of
+ * sources of different types (converted to the destination type).
+ */
+template<unsigned...  C>
+class Concat {
+	static constexpr unsigned  N = sizeof...(C);
 	static_assert(std::min({C...}) > 0, "Cannot have a zero channel count.");
-	static unsigned const  CNT_INIT[N] = { (C-2)... };
-	static ap_uint<clog2(N)>                    sel = 0;
-	static ap_int<1+clog2(std::max({C...})-1)>  cnt = CNT_INIT[0];
+	static constexpr unsigned  C0 = std::initializer_list<unsigned>{C...}.begin()[0];
 
-#pragma HLS reset variable=sel
-#pragma HLS reset variable=cnt
-	static PackReader<0, TI...>  reader;
+public:
+	// The state the reset clears, the initializers are the reset values
+	struct {
+		ap_uint<clog2(N)>                    sel = 0;
+		ap_int<1+clog2(std::max({C...})-1)>  cnt = int(C0)-2;
+	}  rst;
+
+	/** For inputs of the same datatype */
+	template<typename  TO, typename  TI>
+	void execute(
+		hls::stream<TO> &dst,
+		hls::stream<TI> (&src)[N]
+	) {
 #pragma HLS pipeline II=1 style=flp
-
-	TO  y;
-	if(reader.read_nb(sel, y, src...)) {
-		dst.write(y);
-		if(cnt >= 0)  cnt--;
-		else {
-			sel = (sel == N-1)? decltype(sel)(0) : decltype(sel)(sel+1);
-			cnt = CNT_INIT[sel];
+#pragma HLS reset variable=rst
+		static unsigned const  CNT_INIT[N] = { (C-2)... };
+		TO  y;
+		if(src[rst.sel].read_nb(y)) {
+			dst.write(y);
+			step(CNT_INIT);
 		}
 	}
-} // StreamingConcat()
+
+	/** For inputs of different datatypes */
+	template<typename  TO, typename...  TI>
+	void execute(
+		hls::stream<TO>    &dst,
+		hls::stream<TI>&... src
+	) {
+#pragma HLS pipeline II=1 style=flp
+#pragma HLS reset variable=rst
+		static_assert(sizeof...(TI) == N, "Number of channel counts must match number of sources.");
+		static unsigned const  CNT_INIT[N] = { (C-2)... };
+		detail::concat::PackReader<0, TI...>  reader;
+		TO  y;
+		if(reader.read_nb(rst.sel, y, src...)) {
+			dst.write(y);
+			step(CNT_INIT);
+		}
+	}
+
+private:
+	void step(unsigned const (&cnt_init)[N]) {
+#pragma HLS inline
+		if(rst.cnt >= 0)  rst.cnt--;
+		else {
+			rst.sel = (rst.sel == N-1)? decltype(rst.sel)(0) : decltype(rst.sel)(rst.sel+1);
+			rst.cnt = cnt_init[rst.sel];
+		}
+	}
+
+}; // Concat
+
+} // namespace finn
+
+#endif

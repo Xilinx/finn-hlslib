@@ -13,16 +13,16 @@
  *  starts new ones. Without stalls, the kernel takes a beat every cycle, also
  *  when every beat is marked last. There is no replay inside: the activation and weight
  *  sequences, e.g. the neuron fold replay of a matrix-vector product, come
- *  from upstream (input_gen<>, window<>, weight memories). For a fully
+ *  from upstream (finn::InputGen, finn::Window, weight memories). For a fully
  *  connected layer, the activation stream thus carries each input vector NF
- *  times with `last` on every SF-th beat (marker level 1 of input_gen<>).
+ *  times with `last` on every SF-th beat (marker level 1 of finn::InputGen).
  *
  *  Activation lanes:
- *   - dotp()    broadcasts a tensor<TI, SIMD> beat to all PE (dense, the
- *               computation of Matrix_Vector_Activate_Batch);
- *   - dotp_dw() feeds each PE its own SIMD lanes from a tensor<TI, SIMD, PE>
+ *   - dense:     broadcasts a tensor<TI, SIMD> beat to all PE (the
+ *               computation of the former MVAU);
+ *   - depthwise: feeds each PE its own SIMD lanes from a tensor<TI, SIMD, PE>
  *               beat, element [simd][pe] to PE pe (depthwise, one channel
- *               per PE; the beat layout of Vector_Vector_Activate_Batch and
+ *               per PE; the beat layout of the former VVAU and
  *               of a window of PE-channel pixels). For SIMD = 1, the beat is
  *               bit-identical to a tensor<TI, PE>.
  *  Weight sources:
@@ -40,7 +40,7 @@
  *  resource selection TR (ap_resource_dflt, _lut, _dsp). A product of two
  *  Bipolar operands is their XNOR bit (Bipolar::operator*), so that the dot
  *  product of K bipolar pairs is the popcount P in [0, K] of the matching
- *  positions, as in Matrix_Vector_Activate_Batch; an unsigned accumulator of
+ *  positions, as in the former MVAU; an unsigned accumulator of
  *  clog2(K+1) bits suffices. The signed value 2P - K is left to the
  *  consumer (thresholds). A Bipolar times an integer is the signed +/-x.
  *
@@ -59,239 +59,196 @@
 #include "utils.hpp"
 
 
+namespace finn {
+
 /**
- * The accumulation step. The products of a PE are chained through mac()
- * rather than reduced by a tree (deviation from the tree reduction pattern):
- * the resource binding of mac() applies to the multiply-add, which lets DSP
- * slices absorb the chain, and Vitis HLS rebalances the chain into a tree
- * for fabric adders. An explicit tree measured no smaller.
+ * Dot products as a kernel object: the accumulators, the clear flag and,
+ * for embedded weights, the tile index are members, so that every object is
+ * a kernel instance with its own state. Declared at namespace scope (or
+ * static) for a free-running top, each object becomes its own set of registers, also where several
+ * objects share the template arguments. The state that the reset clears is
+ * the public member rst, which execute() resets. Vitis HLS before 2025.2
+ * ignores that reset pragma, so that the top resets rst by FINN_RESET
+ * (utils.hpp, effective for these releases only):
  *
- * The only loop-carried dependences are kept to a single addition: the chain
- * starts from zero and the accumulator is added to its end, and a beat
- * marked last writes the completed sums from that addition instead of
- * reading them back from the accumulator registers in the next invocation.
- * Vitis HLS meets a dependence through the whole chain only at II = 2 once
- * the chain is deeper than a stage (e.g. DSP-mapped products), whether every
- * beat or every SF-th one is marked last. The state (acc, clr) is owned by
- * the calling kernel.
+ *	finn::Dotp<PE, SIMD, WMEM, TA>  dot;	// at namespace scope
+ *	void top(...) {
+ *		...
+ *	FINN_RESET(dot)
+ *		dot.execute(wgt, src, dst);
+ *	}
+ *
+ * execute() is the free-running kernel: per invocation, it reads one
+ * activation beat (and one streamed weight tile) when available and writes
+ * the PE dot products completed by a beat marked last. The overload is
+ * selected by the operand types:
+ *   - weights: a stream of tensor<TW, PE, SIMD> tiles (streamed), or an
+ *     array of WMEM tiles indexable as wgt[tile][pe][simd] (embedded);
+ *   - activations: flit_t<tensor<TI, SIMD>> beats broadcast to all PE
+ *     (dense), or flit_t<tensor<TI, SIMD, PE>> beats with element
+ *     [simd][pe] to PE pe (depthwise).
+ * The accumulators need no reset: rst.Clr masks them until the first beat.
  */
 template<
-	unsigned  PE,
-	unsigned  SIMD,
-	typename  TA,
-	typename  TR,
-	typename  TT,	// weight tile, indexable as w[pe][simd]
-	typename  TX,	// activation beat
-	typename  TO,	// output element
-	typename  FL	// lane select: TI(TX const &x, unsigned pe, unsigned simd)
+	unsigned  PE,	// output lanes
+	unsigned  SIMD,	// products per output lane and beat
+	unsigned  WMEM,	// embedded weight tiles, replayed with wrap-around (streamed: any)
+	typename  TA,	// accumulator type, must hold the full dot product range
+	typename  TR = ap_resource_dflt	// MAC resource: ap_resource_{dflt,lut,dsp}
 >
-inline void dotp_step(
-	TA (&acc)[PE],
-	bool &clr,
-	TT const &w,
-	flit_t<TX> const &x,
-	hls::stream<tensor<TO, PE>> &dst,
-	FL &&lane
-) {
+class Dotp {
+	TA  Acc[PE];	// no reset: masked by rst.Clr
+
+public:
+	// The state the reset clears, the initializers are the reset values
+	struct {
+		bool  Clr = true;
+		ap_uint<clog2(WMEM) + (WMEM == 1)>  Tile = 0;
+	}  rst;
+
+	/** Dense, streamed weights. */
+	template<typename  TW, typename  TI, typename  TO>
+	void execute(
+		hls::stream<tensor<TW, PE, SIMD>> &wgt,
+		hls::stream<flit_t<tensor<TI, SIMD>>> &src,
+		hls::stream<tensor<TO, PE>> &dst
+	) {
+#pragma HLS pipeline II=1 style=flp
+#pragma HLS reset variable=rst
+#pragma HLS array_partition variable=Acc complete
+		streamed(wgt, src, dst, LaneDense());
+	}
+
+	/** Depthwise, streamed weights. */
+	template<typename  TW, typename  TI, typename  TO>
+	void execute(
+		hls::stream<tensor<TW, PE, SIMD>> &wgt,
+		hls::stream<flit_t<tensor<TI, SIMD, PE>>> &src,
+		hls::stream<tensor<TO, PE>> &dst
+	) {
+#pragma HLS pipeline II=1 style=flp
+#pragma HLS reset variable=rst
+#pragma HLS array_partition variable=Acc complete
+		streamed(wgt, src, dst, LaneDw());
+	}
+
+	/** Dense, embedded weights: wgt[tile][pe][simd], tile < WMEM. */
+	template<typename  TW_arr, typename  TI, typename  TO>
+	void execute(
+		TW_arr const &wgt,
+		hls::stream<flit_t<tensor<TI, SIMD>>> &src,
+		hls::stream<tensor<TO, PE>> &dst
+	) {
+#pragma HLS pipeline II=1 style=flp
+#pragma HLS reset variable=rst
+#pragma HLS array_partition variable=Acc complete
+		embedded(wgt, src, dst, LaneDense());
+	}
+
+	/** Depthwise, embedded weights: wgt[tile][pe][simd], tile < WMEM. */
+	template<typename  TW_arr, typename  TI, typename  TO>
+	void execute(
+		TW_arr const &wgt,
+		hls::stream<flit_t<tensor<TI, SIMD, PE>>> &src,
+		hls::stream<tensor<TO, PE>> &dst
+	) {
+#pragma HLS pipeline II=1 style=flp
+#pragma HLS reset variable=rst
+#pragma HLS array_partition variable=Acc complete
+		embedded(wgt, src, dst, LaneDw());
+	}
+
+private:
+	// Lane selects of the dense and the depthwise kernels
+	struct LaneDense {
+		template<typename  TI>
+		TI operator()(tensor<TI, SIMD> const &x, unsigned, unsigned  simd) const {
 #pragma HLS inline
-	tensor<TO, PE>  y;
-	for(unsigned  pe = 0; pe < PE; pe++) {
-#pragma HLS unroll
-		TA  s = 0;
-		for(unsigned  simd = 0; simd < SIMD; simd++) {
-#pragma HLS unroll
-			mac(s, w[pe][simd], lane(x.data, pe, simd), TR());
+			return  x[simd];
 		}
-		TA  a = (clr? TA(0) : acc[pe]) + s;
+	};
+	struct LaneDw {
+		template<typename  TI>
+		TI operator()(tensor<TI, SIMD, PE> const &x, unsigned  pe, unsigned  simd) const {
+#pragma HLS inline
+			return  x[simd][pe];
+		}
+	};
+
+	/**
+	 * The accumulation step. The products of a PE are chained through mac()
+	 * rather than reduced by a tree (deviation from the tree reduction pattern):
+	 * the resource binding of mac() applies to the multiply-add, which lets DSP
+	 * slices absorb the chain, and Vitis HLS rebalances the chain into a tree
+	 * for fabric adders. An explicit tree measured no smaller.
+	 *
+	 * The only loop-carried dependences are kept to a single addition: the chain
+	 * starts from zero and the accumulator is added to its end, and a beat
+	 * marked last writes the completed sums from that addition instead of
+	 * reading them back from the accumulator registers in the next invocation.
+	 * Vitis HLS meets a dependence through the whole chain only at II = 2 once
+	 * the chain is deeper than a stage (e.g. DSP-mapped products), whether every
+	 * beat or every SF-th one is marked last. The state is the object's Acc and
+	 * rst.Clr.
+	 */
+	template<
+		typename  TT,	// weight tile, indexable as w[pe][simd]
+		typename  TX,	// activation beat
+		typename  TO,	// output element
+		typename  FL	// lane select: TI(TX const &x, unsigned pe, unsigned simd)
+	>
+	void step(TT const &w, flit_t<TX> const &x, hls::stream<tensor<TO, PE>> &dst, FL &&lane) {
+#pragma HLS inline
+		tensor<TO, PE>  y;
+		for(unsigned  pe = 0; pe < PE; pe++) {
+#pragma HLS unroll
+			TA  s = 0;
+			for(unsigned  simd = 0; simd < SIMD; simd++) {
+#pragma HLS unroll
+				detail::mac(s, w[pe][simd], lane(x.data, pe, simd), TR());
+			}
+			TA  a = (rst.Clr? TA(0) : Acc[pe]) + s;
 #pragma HLS bind_op variable=a op=add impl=fabric latency=0
-		acc[pe] = a;
-		y[pe] = TO(a);
+			Acc[pe] = a;
+			y[pe] = TO(a);
+		}
+		rst.Clr = x.last;
+		if(x.last)  dst.write(y);
 	}
-	clr = x.last;
-	if(x.last)  dst.write(y);
-}
 
-/** Lane selects of the dense and the depthwise kernels. */
-struct dotp_lane_dense {
-	template<typename  TI, unsigned  SIMD>
-	TI operator()(tensor<TI, SIMD> const &x, unsigned, unsigned  simd) const {
+	template<typename  TW, typename  TX, typename  TO, typename  FL>
+	void streamed(
+		hls::stream<tensor<TW, PE, SIMD>> &wgt,
+		hls::stream<flit_t<TX>> &src,
+		hls::stream<tensor<TO, PE>> &dst,
+		FL &&lane
+	) {
 #pragma HLS inline
-		return  x[simd];
+		if(!src.empty() && !wgt.empty()) {
+			auto const  x = src.read();
+			auto const  w = wgt.read();
+			step(w, x, dst, lane);
+		}
 	}
-};
-struct dotp_lane_dw {
-	template<typename  TI, unsigned  SIMD, unsigned  PE>
-	TI operator()(tensor<TI, SIMD, PE> const &x, unsigned  pe, unsigned  simd) const {
+
+	template<typename  TW_arr, typename  TX, typename  TO, typename  FL>
+	void embedded(
+		TW_arr const &wgt,
+		hls::stream<flit_t<TX>> &src,
+		hls::stream<tensor<TO, PE>> &dst,
+		FL &&lane
+	) {
 #pragma HLS inline
-		return  x[simd][pe];
+		if(!src.empty()) {
+			auto const  x = src.read();
+			step(wgt[rst.Tile], x, dst, lane);
+			using  tile_t = decltype(rst.Tile);
+			rst.Tile = rst.Tile == WMEM-1? tile_t(0) : tile_t(rst.Tile + 1);
+		}
 	}
-};
 
-/**
- * Kernel bodies over a weight source: streamed (wgt stream) or embedded
- * (tile array). The accumulators need no reset: clr masks them until the
- * first beat.
- */
-template<
-	unsigned  PE,
-	unsigned  SIMD,
-	typename  TA,
-	typename  TR,
-	typename  FL,
-	typename  TW,
-	typename  TX,
-	typename  TO
->
-inline void dotp_streamed(
-	hls::stream<tensor<TW, PE, SIMD>> &wgt,
-	hls::stream<flit_t<TX>> &src,
-	hls::stream<tensor<TO, PE>> &dst
-) {
-#pragma HLS inline
-	static TA  Acc[PE];
-	static bool  Clr = true;
-#pragma HLS array_partition variable=Acc complete
-#pragma HLS reset variable=Acc off
-#pragma HLS reset variable=Clr
+}; // Dotp
 
-	if(!src.empty() && !wgt.empty()) {
-		auto const  x = src.read();
-		auto const  w = wgt.read();
-		dotp_step<PE, SIMD, TA, TR>(Acc, Clr, w, x, dst, FL());
-	}
-}
-
-template<
-	unsigned  PE,
-	unsigned  SIMD,
-	unsigned  WMEM,
-	typename  TA,
-	typename  TR,
-	typename  FL,
-	typename  TW_arr,
-	typename  TX,
-	typename  TO
->
-inline void dotp_embedded(
-	TW_arr const &wgt,
-	hls::stream<flit_t<TX>> &src,
-	hls::stream<tensor<TO, PE>> &dst
-) {
-#pragma HLS inline
-	static TA  Acc[PE];
-	static bool  Clr = true;
-	static ap_uint<clog2(WMEM) + (WMEM == 1)>  Tile = 0;
-#pragma HLS array_partition variable=Acc complete
-#pragma HLS reset variable=Acc off
-#pragma HLS reset variable=Clr
-#pragma HLS reset variable=Tile
-
-	if(!src.empty()) {
-		auto const  x = src.read();
-		dotp_step<PE, SIMD, TA, TR>(Acc, Clr, wgt[Tile], x, dst, FL());
-		Tile = Tile == WMEM-1? decltype(Tile)(0) : decltype(Tile)(Tile + 1);
-	}
-}
-
-//---------------------------------------------------------------------------
-// Dense (matrix-vector) dot products
-//---------------------------------------------------------------------------
-
-/**
- * Dense dot products with streamed weights: per invocation, reads one
- * activation beat and one weight tile when both are available and writes
- * the PE dot products completed by a beat marked last.
- */
-template<
-	unsigned  PE,	// output lanes
-	unsigned  SIMD,	// products per output lane and beat
-	typename  TA,	// accumulator type, must hold the full dot product range
-	typename  TR = ap_resource_dflt,	// MAC resource: ap_resource_{dflt,lut,dsp}
-	typename  TI,	// activation element type
-	typename  TW,	// weight element type
-	typename  TO	// output element type
->
-void dotp(
-	hls::stream<tensor<TW, PE, SIMD>> &wgt,
-	hls::stream<flit_t<tensor<TI, SIMD>>> &src,
-	hls::stream<tensor<TO, PE>> &dst
-) {
-#pragma HLS pipeline II=1 style=flp
-	dotp_streamed<PE, SIMD, TA, TR, dotp_lane_dense>(wgt, src, dst);
-}
-
-/**
- * Dense dot products with embedded weights: per invocation, reads one
- * activation beat when available, pairs it with the next of the WMEM tiles
- * and writes the PE dot products completed by a beat marked last.
- */
-template<
-	unsigned  PE,	// output lanes
-	unsigned  SIMD,	// products per output lane and beat
-	unsigned  WMEM,	// weight tiles, replayed with wrap-around
-	typename  TA,	// accumulator type, must hold the full dot product range
-	typename  TR = ap_resource_dflt,	// MAC resource: ap_resource_{dflt,lut,dsp}
-	typename  TW_arr,	// weight tiles: wgt[tile][pe][simd], tile < WMEM
-	typename  TI,	// activation element type
-	typename  TO	// output element type
->
-void dotp(
-	TW_arr const &wgt,
-	hls::stream<flit_t<tensor<TI, SIMD>>> &src,
-	hls::stream<tensor<TO, PE>> &dst
-) {
-#pragma HLS pipeline II=1 style=flp
-	dotp_embedded<PE, SIMD, WMEM, TA, TR, dotp_lane_dense>(wgt, src, dst);
-}
-
-//---------------------------------------------------------------------------
-// Depthwise (per-lane) dot products
-//---------------------------------------------------------------------------
-
-/**
- * Depthwise dot products with streamed weights: as dotp(), but PE pe takes
- * the activations [simd][pe] of a tensor<TI, SIMD, PE> beat.
- */
-template<
-	unsigned  PE,	// output lanes, each with its own activation lanes
-	unsigned  SIMD,	// products per output lane and beat
-	typename  TA,	// accumulator type, must hold the full dot product range
-	typename  TR = ap_resource_dflt,	// MAC resource: ap_resource_{dflt,lut,dsp}
-	typename  TI,	// activation element type
-	typename  TW,	// weight element type
-	typename  TO	// output element type
->
-void dotp_dw(
-	hls::stream<tensor<TW, PE, SIMD>> &wgt,
-	hls::stream<flit_t<tensor<TI, SIMD, PE>>> &src,
-	hls::stream<tensor<TO, PE>> &dst
-) {
-#pragma HLS pipeline II=1 style=flp
-	dotp_streamed<PE, SIMD, TA, TR, dotp_lane_dw>(wgt, src, dst);
-}
-
-/**
- * Depthwise dot products with embedded weights: as dotp() with embedded
- * weights, but PE pe takes the activations [simd][pe] of a
- * tensor<TI, SIMD, PE> beat.
- */
-template<
-	unsigned  PE,	// output lanes, each with its own activation lanes
-	unsigned  SIMD,	// products per output lane and beat
-	unsigned  WMEM,	// weight tiles, replayed with wrap-around
-	typename  TA,	// accumulator type, must hold the full dot product range
-	typename  TR = ap_resource_dflt,	// MAC resource: ap_resource_{dflt,lut,dsp}
-	typename  TW_arr,	// weight tiles: wgt[tile][pe][simd], tile < WMEM
-	typename  TI,	// activation element type
-	typename  TO	// output element type
->
-void dotp_dw(
-	TW_arr const &wgt,
-	hls::stream<flit_t<tensor<TI, SIMD, PE>>> &src,
-	hls::stream<tensor<TO, PE>> &dst
-) {
-#pragma HLS pipeline II=1 style=flp
-	dotp_embedded<PE, SIMD, WMEM, TA, TR, dotp_lane_dw>(wgt, src, dst);
-}
+} // namespace finn
 
 #endif

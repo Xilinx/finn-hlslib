@@ -142,6 +142,8 @@
 #include "utils.hpp"
 #include "tensor.hpp"
 
+namespace finn {
+
 /**
  * Contents of one stage memory: data[pe][row*2^S + k].
  * Wrapped in a struct so that a stage memory can be copy-initialized.
@@ -151,7 +153,8 @@ struct stage_rom {
 	T  data[PE][D];
 };
 
-namespace thresholding_detail {
+namespace detail {
+namespace thresholding {
 
 	/** Storage implementation of a stage memory. */
 	enum class mem_e { AUTO, LUTRAM, BRAM, URAM };
@@ -391,7 +394,7 @@ namespace thresholding_detail {
 			static stage_rom<T, PE, D>  mem = INIT::data();
 #pragma HLS array_partition variable=mem.data complete dim=1
 #pragma HLS bind_storage variable=mem.data type=ram_1p
-			thresholding_detail::access(thr, mem, addr, we, val);
+			detail::thresholding::access(thr, mem, addr, we, val);
 		}
 	};
 	template<> struct stage_mem<mem_e::LUTRAM, true> {
@@ -401,7 +404,7 @@ namespace thresholding_detail {
 			static stage_rom<T, PE, D>  mem = INIT::data();
 #pragma HLS array_partition variable=mem.data complete dim=1
 #pragma HLS bind_storage variable=mem.data type=ram_1p impl=lutram latency=1
-			thresholding_detail::access(thr, mem, addr, we, val);
+			detail::thresholding::access(thr, mem, addr, we, val);
 		}
 	};
 	template<> struct stage_mem<mem_e::BRAM, true> {
@@ -411,7 +414,7 @@ namespace thresholding_detail {
 			static stage_rom<T, PE, D>  mem = INIT::data();
 #pragma HLS array_partition variable=mem.data complete dim=1
 #pragma HLS bind_storage variable=mem.data type=ram_1p impl=bram latency=1
-			thresholding_detail::access(thr, mem, addr, we, val);
+			detail::thresholding::access(thr, mem, addr, we, val);
 		}
 	};
 	template<> struct stage_mem<mem_e::URAM, true> {
@@ -422,7 +425,7 @@ namespace thresholding_detail {
 			static stage_rom<T, PE, D>  mem;
 #pragma HLS array_partition variable=mem.data complete dim=1
 #pragma HLS bind_storage variable=mem.data type=ram_1p impl=uram latency=1
-			thresholding_detail::access(thr, mem, addr, we, val);
+			detail::thresholding::access(thr, mem, addr, we, val);
 		}
 	};
 
@@ -555,7 +558,8 @@ namespace thresholding_detail {
 		return  y;
 	}
 
-} // namespace thresholding_detail
+} // namespace thresholding
+} // namespace detail
 
 /**
  * Width of a threshold address: set, channel fold, PE and threshold index
@@ -583,7 +587,8 @@ using thresholding_cfg = thresholding_cfg_t<TT, thresholding_addr_bits(N, C, PE,
 template<unsigned  SETS>
 using thresholding_set_t = ap_uint<(SETS > 2? clog2(SETS) : 1)>;
 
-namespace thresholding_detail {
+namespace detail {
+namespace thresholding {
 
 	/** Number of memory rows per stage and threshold: SETS*2^clog2(CF) or CF. */
 	constexpr unsigned rows(unsigned const  cf, unsigned const  sets) {
@@ -646,228 +651,171 @@ namespace thresholding_detail {
 		if(cfg_vld && !c.we)  rsp.write(q);
 	}
 
-} // namespace thresholding_detail
+} // namespace thresholding
+} // namespace detail
+
 
 /**
- * Thresholding by binary search with fixed thresholds in ROMs.
+ * Thresholding by binary search as a kernel object. The stage memories stay
+ * owned by the INIT<S>-specific instantiations (see file description), so
+ * that two objects must still use distinct INIT templates; the channel fold
+ * is the state the reset clears (rst). The top resets it by FINN_RESET
+ * (utils.hpp) before Vitis HLS 2025.2.
  *
- * Reads one input from src, if available, and writes its result to dst per
- * invocation.
- * The variant with a set selection stream sel additionally reads the index
- * of the threshold set to apply to the input.
+ * execute() is the free-running kernel, overloaded by its streams:
+ *   - Fixed thresholds in ROMs: per invocation, reads one input from src, if
+ *     available, and writes its result to dst. The variant with a set
+ *     selection stream sel additionally reads the index of the threshold set
+ *     to apply to the input. DEPTH_TRIGGER_URAM must be zero, as URAM cannot
+ *     be initialized.
+ *   - Runtime-writable thresholds: per invocation, either performs one
+ *     configuration operation from cfg if available, which takes precedence,
+ *     or reads one input from src (and its set index from sel in the variant
+ *     with set selection) and writes its result to dst. A readback writes the
+ *     addressed threshold to rsp, zero if the address is out of scope
+ *     (threshold index n >= N, PE, channel fold or set beyond their counts).
+ *     Writes out of scope are ignored. A threshold write applies to all
+ *     subsequent inputs. An INIT<S> without data() leaves the memories
+ *     uninitialized (zero).
+ * The output element type TO of dst is the caller's; out_elem_t is the
+ * default, as O_BITS of the RTL.
  *
  * @tparam N	number of thresholds per channel
  * @tparam C	number of channels
+ * @tparam PE	parallel processing elements, must divide C
  * @tparam TT	threshold type, see file description for its relation to TI
  * @tparam INIT	per-stage memory contents, see file description
  * @tparam BIAS	output offset: [0, N] -> [BIAS, N+BIAS]
  * @tparam SETS	number of threshold sets, more than one requires sel
  * @tparam DEPTH_TRIGGER_BRAM	if non-zero, stage memories of this depth or more go into BRAM, smaller ones into LUTRAM
- * @tparam DEPTH_TRIGGER_URAM	must be zero as URAM cannot be initialized
- * @tparam PE	[inferred] parallel processing elements, must divide C
- * @tparam TI	[inferred] input type
- * @tparam TO	[inferred] output type, default as O_BITS of the RTL
+ * @tparam DEPTH_TRIGGER_URAM	writable variants only: if non-zero, stage memories of this depth or more go into URAM (priority), which requires uninitialized memories
  */
 template<
 	unsigned  N,
 	unsigned  C,
+	unsigned  PE,
 	typename  TT,
 	template<unsigned> class  INIT,
 	int       BIAS = 0,
 	unsigned  SETS = 1,
 	unsigned  DEPTH_TRIGGER_BRAM = 512,
-	unsigned  DEPTH_TRIGGER_URAM = 0,
-	unsigned  PE,	// [inferred]
-	typename  TI,	// [inferred]
-	unsigned  WO = BIAS >= 0?
-		/* unsigned */ clog2(N+BIAS+1) :
-		/* signed */ 1+clog2(-BIAS >= int(N)+BIAS+1? -BIAS : int(N)+BIAS+1),
-	typename  TO = typename std::conditional<BIAS >= 0, ap_uint<WO>, ap_int<WO>>::type
+	unsigned  DEPTH_TRIGGER_URAM = 0
 >
-void thresholding(
-	hls::stream<tensor<TI, PE>> &src,
-	hls::stream<thresholding_set_t<SETS>> &sel,
-	hls::stream<tensor<TO, PE>> &dst
-) {
-#pragma HLS pipeline II=1 style=flp
+class Thresholding {
 	static_assert(N > 0, "Need at least one threshold.");
 	static_assert(C%PE == 0, "PE must divide channel count.");
 	static_assert(SETS > 0, "Need at least one threshold set.");
-	static_assert(DEPTH_TRIGGER_URAM == 0, "URAM cannot hold initialized ROM contents.");
-	static_assert(thresholding_detail::has_data<INIT<0>>::value, "ROM thresholds need initial contents INIT<S>::data().");
-	constexpr unsigned  CF = C/PE;
+	static constexpr unsigned  CF = C/PE;
+	static constexpr unsigned  WO = BIAS >= 0?
+		/* unsigned */ clog2(N+BIAS+1) :
+		/* signed */ 1+clog2(-BIAS >= int(N)+BIAS+1? -BIAS : int(N)+BIAS+1);
 
-	// Channel Fold Rotation
-	static ap_uint<CF < 2? 1 : clog2(CF)>  cnl = 0;
-#pragma HLS reset variable=cnl
+public:
+	/** Default output element type: [BIAS, N+BIAS] (O_BITS of the RTL). */
+	using  out_elem_t = typename std::conditional<BIAS >= 0, ap_uint<WO>, ap_int<WO>>::type;
 
-	// Non-blocking input, so that a free-running caller may poll
-	if(!src.empty() && !sel.empty()) {
-		auto const  x = src.read();
-		thresholding_detail::op_t<TT>  op = {};
-		op.row = thresholding_detail::row<CF, SETS>(sel.read(), cnl);
-		TT  q;
-		dst.write(thresholding_detail::search<
-			N, thresholding_detail::rows(CF, SETS), TT, INIT, BIAS, false, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM, TO
-		>(x, op, q));
-		cnl = (cnl == CF-1)? decltype(cnl)(0) : decltype(cnl)(cnl+1);
+	// The state the reset clears, the initializers are the reset values
+	struct {
+		ap_uint<CF < 2? 1 : clog2(CF)>  cnl = 0;	// channel fold rotation
+	}  rst;
+
+	/** Fixed thresholds, set selection. */
+	template<typename  TI, typename  TO>
+	void execute(
+		hls::stream<tensor<TI, PE>> &src,
+		hls::stream<thresholding_set_t<SETS>> &sel,
+		hls::stream<tensor<TO, PE>> &dst
+	) {
+#pragma HLS pipeline II=1 style=flp
+#pragma HLS reset variable=rst
+		static_assert(DEPTH_TRIGGER_URAM == 0, "URAM cannot hold initialized ROM contents.");
+		static_assert(detail::thresholding::has_data<INIT<0>>::value, "ROM thresholds need initial contents INIT<S>::data().");
+
+		// Non-blocking input, so that a free-running caller may poll
+		if(!src.empty() && !sel.empty()) {
+			auto const  x = src.read();
+			detail::thresholding::op_t<TT>  op = {};
+			op.row = detail::thresholding::row<CF, SETS>(sel.read(), rst.cnl);
+			TT  q;
+			dst.write(detail::thresholding::search<
+				N, detail::thresholding::rows(CF, SETS), TT, INIT, BIAS, false, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM, TO
+			>(x, op, q));
+			rst.cnl = (rst.cnl == CF-1)? decltype(rst.cnl)(0) : decltype(rst.cnl)(rst.cnl+1);
+		}
 	}
 
-} // thresholding()
-
-/** Thresholding with fixed thresholds of a single set, see above. */
-template<
-	unsigned  N,
-	unsigned  C,
-	typename  TT,
-	template<unsigned> class  INIT,
-	int       BIAS = 0,
-	unsigned  SETS = 1,
-	unsigned  DEPTH_TRIGGER_BRAM = 512,
-	unsigned  DEPTH_TRIGGER_URAM = 0,
-	unsigned  PE,	// [inferred]
-	typename  TI,	// [inferred]
-	unsigned  WO = BIAS >= 0?
-		/* unsigned */ clog2(N+BIAS+1) :
-		/* signed */ 1+clog2(-BIAS >= int(N)+BIAS+1? -BIAS : int(N)+BIAS+1),
-	typename  TO = typename std::conditional<BIAS >= 0, ap_uint<WO>, ap_int<WO>>::type
->
-void thresholding(
-	hls::stream<tensor<TI, PE>> &src,
-	hls::stream<tensor<TO, PE>> &dst
-) {
+	/** Fixed thresholds of a single set. */
+	template<typename  TI, typename  TO>
+	void execute(
+		hls::stream<tensor<TI, PE>> &src,
+		hls::stream<tensor<TO, PE>> &dst
+	) {
 #pragma HLS pipeline II=1 style=flp
-	static_assert(N > 0, "Need at least one threshold.");
-	static_assert(C%PE == 0, "PE must divide channel count.");
-	static_assert(SETS == 1, "Multiple threshold sets require a set selection stream.");
-	static_assert(DEPTH_TRIGGER_URAM == 0, "URAM cannot hold initialized ROM contents.");
-	static_assert(thresholding_detail::has_data<INIT<0>>::value, "ROM thresholds need initial contents INIT<S>::data().");
-	constexpr unsigned  CF = C/PE;
+#pragma HLS reset variable=rst
+		static_assert(SETS == 1, "Multiple threshold sets require a set selection stream.");
+		static_assert(DEPTH_TRIGGER_URAM == 0, "URAM cannot hold initialized ROM contents.");
+		static_assert(detail::thresholding::has_data<INIT<0>>::value, "ROM thresholds need initial contents INIT<S>::data().");
 
-	// Channel Fold Rotation
-	static ap_uint<CF < 2? 1 : clog2(CF)>  cnl = 0;
-#pragma HLS reset variable=cnl
-
-	// Non-blocking input, so that a free-running caller may poll
-	tensor<TI, PE>  x;
-	if(src.read_nb(x)) {
-		thresholding_detail::op_t<TT>  op = {};
-		op.row = cnl;
-		TT  q;
-		dst.write(thresholding_detail::search<N, CF, TT, INIT, BIAS, false, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM, TO>(x, op, q));
-		cnl = (cnl == CF-1)? decltype(cnl)(0) : decltype(cnl)(cnl+1);
+		// Non-blocking input, so that a free-running caller may poll
+		tensor<TI, PE>  x;
+		if(src.read_nb(x)) {
+			detail::thresholding::op_t<TT>  op = {};
+			op.row = rst.cnl;
+			TT  q;
+			dst.write(detail::thresholding::search<N, CF, TT, INIT, BIAS, false, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM, TO>(x, op, q));
+			rst.cnl = (rst.cnl == CF-1)? decltype(rst.cnl)(0) : decltype(rst.cnl)(rst.cnl+1);
+		}
 	}
 
-} // thresholding()
-
-/**
- * Thresholding by binary search with runtime-writable thresholds.
- *
- * Per invocation, either performs one configuration operation from cfg if
- * available, which takes precedence, or reads one input from src (and its
- * set index from sel in the variant with set selection) and writes its
- * result to dst. A readback writes the addressed threshold to rsp, zero if
- * the address is out of scope (threshold index n >= N, PE, channel fold or
- * set beyond their counts). Writes out of scope are ignored. A threshold
- * write applies to all subsequent inputs.
- *
- * Template parameters as for the ROM variant, except:
- * @tparam INIT	per-stage initial memory contents, see file description;
- * 	an INIT<S> without data() leaves the memories uninitialized (zero)
- * @tparam DEPTH_TRIGGER_URAM	if non-zero, stage memories of this depth or
- * 	more go into URAM (priority), which requires uninitialized memories
- */
-template<
-	unsigned  N,
-	unsigned  C,
-	typename  TT,
-	template<unsigned> class  INIT,
-	int       BIAS = 0,
-	unsigned  SETS = 1,
-	unsigned  DEPTH_TRIGGER_BRAM = 512,
-	unsigned  DEPTH_TRIGGER_URAM = 0,
-	unsigned  PE,	// [inferred]
-	typename  TI,	// [inferred]
-	unsigned  WO = BIAS >= 0?
-		/* unsigned */ clog2(N+BIAS+1) :
-		/* signed */ 1+clog2(-BIAS >= int(N)+BIAS+1? -BIAS : int(N)+BIAS+1),
-	typename  TO = typename std::conditional<BIAS >= 0, ap_uint<WO>, ap_int<WO>>::type
->
-void thresholding(
-	hls::stream<tensor<TI, PE>> &src,
-	hls::stream<thresholding_set_t<SETS>> &sel,
-	hls::stream<tensor<TO, PE>> &dst,
-	hls::stream<thresholding_cfg<N, C, PE, TT, SETS>> &cfg,
-	hls::stream<TT> &rsp
-) {
+	/** Runtime-writable thresholds, set selection. */
+	template<typename  TI, typename  TO>
+	void execute(
+		hls::stream<tensor<TI, PE>> &src,
+		hls::stream<thresholding_set_t<SETS>> &sel,
+		hls::stream<tensor<TO, PE>> &dst,
+		hls::stream<thresholding_cfg<N, C, PE, TT, SETS>> &cfg,
+		hls::stream<TT> &rsp
+	) {
 #pragma HLS pipeline II=1 style=flp
-	static_assert(N > 0, "Need at least one threshold.");
-	static_assert(C%PE == 0, "PE must divide channel count.");
-	static_assert(SETS > 0, "Need at least one threshold set.");
-	constexpr unsigned  CF = C/PE;
-
-	// Channel Fold Rotation
-	static ap_uint<CF < 2? 1 : clog2(CF)>  cnl = 0;
-#pragma HLS reset variable=cnl
-
-	// Configuration takes precedence over data
-	thresholding_cfg<N, C, PE, TT, SETS>  c;
-	tensor<TI, PE>  x;
-	thresholding_set_t<SETS>  set = 0;
-	bool const  cfg_vld = cfg.read_nb(c);
-	bool const  dat_vld = !cfg_vld && !src.empty() && !sel.empty();
-	if(dat_vld) {
-		x = src.read();
-		set = sel.read();
+#pragma HLS reset variable=rst
+		// Configuration takes precedence over data
+		thresholding_cfg<N, C, PE, TT, SETS>  c;
+		tensor<TI, PE>  x;
+		thresholding_set_t<SETS>  set = 0;
+		bool const  cfg_vld = cfg.read_nb(c);
+		bool const  dat_vld = !cfg_vld && !src.empty() && !sel.empty();
+		if(dat_vld) {
+			x = src.read();
+			set = sel.read();
+		}
+		detail::thresholding::step<N, CF, SETS, TT, INIT, BIAS, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM>(
+			cfg_vld, c, dat_vld, x, set, rst.cnl, dst, rsp
+		);
 	}
-	thresholding_detail::step<N, CF, SETS, TT, INIT, BIAS, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM>(
-		cfg_vld, c, dat_vld, x, set, cnl, dst, rsp
-	);
 
-} // thresholding()
-
-/** Thresholding with runtime-writable thresholds of a single set, see above. */
-template<
-	unsigned  N,
-	unsigned  C,
-	typename  TT,
-	template<unsigned> class  INIT,
-	int       BIAS = 0,
-	unsigned  SETS = 1,
-	unsigned  DEPTH_TRIGGER_BRAM = 512,
-	unsigned  DEPTH_TRIGGER_URAM = 0,
-	unsigned  PE,	// [inferred]
-	typename  TI,	// [inferred]
-	unsigned  WO = BIAS >= 0?
-		/* unsigned */ clog2(N+BIAS+1) :
-		/* signed */ 1+clog2(-BIAS >= int(N)+BIAS+1? -BIAS : int(N)+BIAS+1),
-	typename  TO = typename std::conditional<BIAS >= 0, ap_uint<WO>, ap_int<WO>>::type
->
-void thresholding(
-	hls::stream<tensor<TI, PE>> &src,
-	hls::stream<tensor<TO, PE>> &dst,
-	hls::stream<thresholding_cfg<N, C, PE, TT>> &cfg,
-	hls::stream<TT> &rsp
-) {
+	/** Runtime-writable thresholds of a single set. */
+	template<typename  TI, typename  TO>
+	void execute(
+		hls::stream<tensor<TI, PE>> &src,
+		hls::stream<tensor<TO, PE>> &dst,
+		hls::stream<thresholding_cfg<N, C, PE, TT>> &cfg,
+		hls::stream<TT> &rsp
+	) {
 #pragma HLS pipeline II=1 style=flp
-	static_assert(N > 0, "Need at least one threshold.");
-	static_assert(C%PE == 0, "PE must divide channel count.");
-	static_assert(SETS == 1, "Multiple threshold sets require a set selection stream.");
-	constexpr unsigned  CF = C/PE;
+#pragma HLS reset variable=rst
+		static_assert(SETS == 1, "Multiple threshold sets require a set selection stream.");
+		// Configuration takes precedence over data
+		thresholding_cfg<N, C, PE, TT>  c;
+		tensor<TI, PE>  x;
+		bool const  cfg_vld = cfg.read_nb(c);
+		bool const  dat_vld = !cfg_vld && src.read_nb(x);
+		detail::thresholding::step<N, CF, 1, TT, INIT, BIAS, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM>(
+			cfg_vld, c, dat_vld, x, 0, rst.cnl, dst, rsp
+		);
+	}
 
-	// Channel Fold Rotation
-	static ap_uint<CF < 2? 1 : clog2(CF)>  cnl = 0;
-#pragma HLS reset variable=cnl
+}; // Thresholding
 
-	// Configuration takes precedence over data
-	thresholding_cfg<N, C, PE, TT>  c;
-	tensor<TI, PE>  x;
-	bool const  cfg_vld = cfg.read_nb(c);
-	bool const  dat_vld = !cfg_vld && src.read_nb(x);
-	thresholding_detail::step<N, CF, 1, TT, INIT, BIAS, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM>(
-		cfg_vld, c, dat_vld, x, 0, cnl, dst, rsp
-	);
-
-} // thresholding()
+} // namespace finn
 
 #endif

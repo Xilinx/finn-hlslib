@@ -8,6 +8,8 @@
 #include "dup_top.hpp"
 #include "dup.hpp"
 
+static finn::Dup  dup;
+
 
 void dup_top(
 	hls::stream<T>  &src,
@@ -21,6 +23,6 @@ void dup_top(
 #pragma HLS interface ap_ctrl_none port=return
 #pragma HLS dataflow disable_start_propagation
 
-	StreamingDup(src, dst);
+	dup.execute(src, dst);
 
 } // dup()

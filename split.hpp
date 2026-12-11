@@ -32,9 +32,14 @@
  * @author	Thomas B. Preußer <thomas.preusser@amd.com>
  *******************************************************************************/
 
+#ifndef SPLIT_HPP
+#define SPLIT_HPP
+
 #include <hls_stream.h>
 #include <ap_int.h>
 #include <algorithm>
+#include <initializer_list>
+#include <utility>
 
 #include "utils.hpp"
 
@@ -43,7 +48,9 @@
 // Ultimate backing implementation with destination streams as parameter pack.
 
 // Helper for parameter pack indexing.
-namespace {
+namespace finn {
+namespace detail {
+namespace split {
 	/** Recursive selector for writing to stream with represented index. */
 	template<unsigned  IDX, typename... TO>
 	class PackWriter {};
@@ -72,73 +79,77 @@ namespace {
 			else  dst0.write(x);
 		}
 	};
-}
+} // namespace split
+} // namespace detail
+} // namespace finn
 
-// Main split implementation.
-template<
-	unsigned... C,
-	typename    TI,
-	typename... TO
->
-void StreamingSplit(
-	hls::stream<TI>    &src,
-	hls::stream<TO>&... dst
-){
-	constexpr unsigned  N = sizeof...(TO);
-	constexpr unsigned  WRAP_INC = (1<<clog2(N))-(N-1);
-	static_assert(sizeof...(C) == N, "Number of channel counts must match number of destinations.");
+namespace finn {
+
+/**
+ * Channel split as a kernel object: forwards C[0] beats to the first
+ * destination, then C[1] to the second and so on, round-robin. The
+ * destination selection and its beat counter are the state the reset
+ * clears (rst); the top resets it by FINN_RESET (utils.hpp) before Vitis
+ * HLS 2025.2.
+ */
+template<unsigned... C>
+class Split {
+	static constexpr unsigned  N = sizeof...(C);
+	static constexpr unsigned  WRAP_INC = (1<<clog2(N))-(N-1);
 	static_assert(std::min({C...}) > 0, "Cannot have a zero channel count.");
-	static unsigned const  CNT_INIT[N] = { (C-2)... };
-	static ap_uint<clog2(N)>                    sel = 0;
-	static ap_int<1+clog2(std::max({C...})-1)>  cnt = CNT_INIT[0];
-#pragma HLS reset variable=sel
-#pragma HLS reset variable=cnt
-	static PackWriter<0, TO...>  writer;
+	static constexpr unsigned  C0 = std::initializer_list<unsigned>{C...}.begin()[0];
 
+public:
+	// The state the reset clears, the initializers are the reset values
+	struct {
+		ap_uint<clog2(N)>                    sel = 0;
+		ap_int<1+clog2(std::max({C...})-1)>  cnt = int(C0)-2;
+	}  rst;
+
+	template<typename  TI, typename... TO>
+	void execute(
+		hls::stream<TI>    &src,
+		hls::stream<TO>&... dst
+	) {
 #pragma HLS pipeline II=1 style=flp
- 
-	if(!src.empty()) {
-		TI const  x = src.read();
-		writer.write(sel, x, dst...);
-		if(cnt >= 0)  cnt--;
-		else {
-			sel += (sel == N-1)? WRAP_INC : 1;
-			cnt = CNT_INIT[sel];
+#pragma HLS reset variable=rst
+		static_assert(sizeof...(TO) == N, "Number of channel counts must match number of destinations.");
+		static unsigned const  CNT_INIT[N] = { (C-2)... };
+		detail::split::PackWriter<0, TO...>  writer;
+		if(!src.empty()) {
+			TI const  x = src.read();
+			writer.write(rst.sel, x, dst...);
+			if(rst.cnt >= 0)  rst.cnt--;
+			else {
+				rst.sel += (rst.sel == N-1)? WRAP_INC : 1;
+				rst.cnt = CNT_INIT[rst.sel];
+			}
 		}
 	}
-}
 
-//---------------------------------------------------------------------------
-// Adapter to facilitate the use of an array of destination streams.
-
-// Indirection to unpack array into a list of arguments.
-namespace {
-	template<
-		unsigned... C,
-		typename    TI,
-		typename    TO,
-		size_t...   Idxs
-	>
-	void StreamingSplit0(
+	/** An array of N destinations of the same type. */
+	template<typename  TI, typename  TO, size_t  N>
+	void execute(
 		hls::stream<TI>  &src,
-		hls::stream<TO> (&dst)[sizeof...(Idxs)],
-		std::index_sequence<Idxs...>
+		hls::stream<TO> (&dst)[N]
 	) {
 #pragma HLS inline
-		StreamingSplit<C...>(src, dst[Idxs]...);
+		execute_array(src, dst, std::make_index_sequence<N>());
 	}
-}
 
-template<
-	unsigned... C,
-	typename    TI,
-	typename    TO,
-	size_t      N
->
-void StreamingSplit(
-	hls::stream<TI>  &src,
-	hls::stream<TO> (&dst)[N]
-) {
+private:
+	template<typename  TI, typename  TO, size_t... IDXS>
+	void execute_array(
+		hls::stream<TI>  &src,
+		hls::stream<TO> (&dst)[sizeof...(IDXS)],
+		std::index_sequence<IDXS...>
+	) {
 #pragma HLS inline
-	StreamingSplit0<C...>(src, dst, std::make_index_sequence<N>());
-}
+		execute(src, dst[IDXS]...);
+	}
+
+}; // Split
+
+} // namespace finn
+
+#endif

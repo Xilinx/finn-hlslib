@@ -20,6 +20,17 @@
 #include "tensor.hpp"
 #include "window.hpp"
 
+using  finn::window_select_e;
+using  finn::window_ram_e;
+
+/**
+ * One kernel object per kernel type, at namespace scope: the synthesis top
+ * instantiates one configuration; in csim, the configurations run one after
+ * the other.
+ */
+template<typename  K>
+K  window_object;
+
 #ifndef WINDOW_CFG
 # define WINDOW_CFG 15
 #endif
@@ -49,7 +60,9 @@ struct window_geom {
 	template<window_select_e  SELECT = window_select_e::AUTO, window_ram_e  RAM_STYLE = window_ram_e::AUTO>
 	static void run(hls::stream<in_t> &src, hls::stream<out_t> &dst) {
 #pragma HLS inline
-		window<H, W, CF, KH, KW, SH, SW, DH, DW, L, G, NF, SELECT, RAM_STYLE>(src, dst);
+		using  kernel_t = finn::Window<elem_t, SIMD, H, W, CF, KH, KW, SH, SW, DH, DW, L, G, NF, SELECT, RAM_STYLE>;
+FINN_RESET(window_object<kernel_t>)
+		window_object<kernel_t>.execute(src, dst);
 	}
 };
 

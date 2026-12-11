@@ -5,6 +5,9 @@
 #include "checksum_top.hpp"
 #include "checksum.hpp"
 
+static finn::Checksum<WORDS_PER_FRAME, ITEMS_PER_WORD, T>  chk_narrow;
+static finn::Checksum<WIDE_WORDS_PER_FRAME, WIDE_ITEMS_PER_WORD, TW>  chk_wide;
+
 void Testbench_Checksum(
 	hls::stream<T> &src,
 	hls::stream<T> &dst,
@@ -12,7 +15,8 @@ void Testbench_Checksum(
 	ap_uint<1>     drain
 ) {
 #pragma HLS interface ap_ctrl_none port=return
-	checksum<WORDS_PER_FRAME, ITEMS_PER_WORD>(src, dst, chk, drain);
+FINN_RESET(chk_narrow)
+	chk_narrow.execute(src, dst, chk, drain);
 }
 
 void Testbench_Checksum_Wide(
@@ -22,5 +26,6 @@ void Testbench_Checksum_Wide(
 	ap_uint<1>      drain
 ) {
 #pragma HLS interface ap_ctrl_none port=return
-	checksum<WIDE_WORDS_PER_FRAME, WIDE_ITEMS_PER_WORD>(src, dst, chk, drain);
+FINN_RESET(chk_wide)
+	chk_wide.execute(src, dst, chk, drain);
 }

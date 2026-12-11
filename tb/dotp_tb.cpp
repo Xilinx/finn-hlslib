@@ -9,10 +9,8 @@
  *  Feeds FRAMES random input vectors of a configuration (dotp_top.hpp) and
  *  compares every output against a reference computed on plain integers:
  *  the sum of the products, the XNOR popcount for two Bipolar operands.
- *  Each configuration runs on dotp() or dotp_dw() and on its legacy
- *  counterpart, Matrix_Vector_Activate_Batch or
- *  Vector_Vector_Activate_Batch, which must yield the same outputs, dense
- *  configurations also on dotp() behind the replaying input_gen<>.
+ *  Each configuration runs on dotp() or dotp_dw(), dense configurations
+ *  also on dotp() behind the replaying input_gen<>.
  *
  *  dotp() takes the activations as its upstream delivers them: dense input
  *  vectors replayed NF times, each depthwise channel group once, with
@@ -113,16 +111,14 @@ unsigned run_dut(
 template<
 	typename  CFG,
 	typename  FD,	// dotp() under test
-	typename  FL,	// legacy reference
 	typename  FC	// dense composite with input_gen<>
 >
-int check(std::string const &name, FD &&dut, FL &&legacy, FC &&composite) {
+int check(std::string const &name, FD &&dut, FC &&composite) {
 	using  c = CFG;
 	using  TI = typename c::TI;
 	using  TW = typename c::TW;
 	using  TO = typename c::TO;
 	using  act_t = typename c::act_t;
-	using  legacy_act_t = typename c::legacy_act_t;
 	using  wgt_t = typename c::wgt_t;
 	constexpr bool  XNOR = is_bipolar<TI> && is_bipolar<TW>;
 	// Activation lanes per beat: SIMD, times PE for depthwise
@@ -165,7 +161,7 @@ int check(std::string const &name, FD &&dut, FL &&legacy, FC &&composite) {
 	}
 
 	auto const  beat = [&](unsigned  f, unsigned  b) {
-		typename std::conditional<c::DW, act_t, legacy_act_t>::type  x;
+		act_t  x;
 		for(unsigned  simd = 0; simd < c::SIMD; simd++) {
 			for(unsigned  pe = 0; pe < (c::DW? c::PE : 1); pe++) {
 				unsigned const  lane = c::DW? simd*c::PE + pe : simd;
@@ -196,19 +192,6 @@ int check(std::string const &name, FD &&dut, FL &&legacy, FC &&composite) {
 		}
 		errors += run_dut<c, flit_t<act_t>, typename c::out_t>(name, dut, wgt, src, ref, true);
 	}
-	{ // legacy: dense vectors once, replayed inside
-		hls::stream<wgt_t>  wgt;
-		hls::stream<legacy_act_t>  src;
-		for(unsigned  f = 0; f < FRAMES; f++) {
-			for(unsigned  b = 0; b < BEATS; b++) {
-				src.write(legacy_act_t(ap_uint<legacy_act_t::width>(beat(f, b))));
-			}
-			if(!c::EMB) {
-				for(unsigned  t = 0; t < c::WMEM; t++)  wgt.write(tile(t));
-			}
-		}
-		errors += run_dut<c, legacy_act_t, typename c::legacy_out_t>(name + "_legacy", legacy, wgt, src, ref, false);
-	}
 	if(!c::DW) { // composite: input_gen<> replay in front of dotp()
 		hls::stream<wgt_t>  wgt;
 		hls::stream<act_t>  src;
@@ -229,7 +212,6 @@ int check_cfg() {
 	return  check<c>(
 		"cfg" + std::to_string(ID),
 		[](auto &wgt, auto &src, auto &dst) { dotp_run<c>::dotp(wgt, src, dst); },
-		[](auto &wgt, auto &src, auto &dst) { dotp_run<c>::legacy(wgt, src, dst); },
 		[](auto &wgt, auto &src, auto &dst) { dotp_composite<c>::run(wgt, src, dst); }
 	);
 }
@@ -247,7 +229,6 @@ int main() {
 	int  errors = check<top_cfg>(
 		"top",
 		[](auto &wgt, auto &src, auto &dst) { dotp_top(wgt, src, dst); },
-		[](auto &wgt, auto &src, auto &dst) { legacy_top(wgt, src, dst); },
 		[](auto &wgt, auto &src, auto &dst) { composite_top(wgt, src, dst); }
 	);
 #ifndef __RTL_SIMULATION__

@@ -4,7 +4,7 @@
  *
  * SPDX-License-Identifier: BSD-3-Clause
  *
- * @brief	Unit test top for input_gen<> driven by a pooling loop nest.
+ * @brief	Unit test top for finn::InputGen driven by a pooling loop nest.
  *
  * The geometry deliberately skips input: every other row (stride 2 over a
  * single-row kernel) and every third column (stride 3 over a two-column

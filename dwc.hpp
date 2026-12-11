@@ -32,64 +32,81 @@
 #ifndef DWC_HPP
 #define DWC_HPP
 
+#include <type_traits>
 #include "tensor_view.hpp"
 
+namespace finn {
+
 /**
- * @brief	Stream Data Width Converter
- *
- * Converts between tensor streams of different element counts but the same
- * element type. One dimension must divide the other.
- *
- * @deprecated FINN no longer uses this converter. Its data width converters are
- *	implemented in RTL (finn-rtllib dwc/vpc.sv), which handles arbitrary width ratios
- *	at full rate with fewer resources. This function will be removed in a future
- *	release.
+ * Stream data width converter as a kernel object: converts between tensor
+ * streams of different element counts but the same element type, one
+ * dimension dividing the other. The word buffer is a member without a
+ * reset; the subword counter is the state the reset clears (rst). The top
+ * resets it by FINN_RESET (utils.hpp) before Vitis HLS 2025.2.
  *
  * @tparam	 T   Element type (e.g. ap_int<4>)
  * @tparam	 NI  Number of elements per input word
  * @tparam	 NO  Number of elements per output word
  */
 template<typename T, unsigned NI, unsigned NO>
-[[deprecated("StreamingDWC is deprecated: FINN uses the RTL data width converter (finn-rtllib dwc).")]]
-void StreamingDWC(
-	hls::stream<tensor<T, NI>> &in,
-	hls::stream<tensor<T, NO>> &out
-) {
-#pragma HLS pipeline II=1 style=flp
+class DWC {
 	static_assert((NI % NO == 0) || (NO % NI == 0), "One dimension must divide the other.");
+	// subwords per wide word and their width
+	static constexpr unsigned  K = NI > NO? NI/NO : NO/NI;
+	static constexpr unsigned  E = NI > NO? NO : NI;
+	tensor<T, K, E>  buf;	// no reset: (re)loaded before use
 
-	if constexpr(NI > NO) {
-		static tensor<T, NI/NO, NO>  ei;
-		static unsigned  o = 0;
-#pragma HLS reset variable=ei off
-#pragma HLS reset variable=o
+public:
+	// The state the reset clears, the initializers are the reset values
+	struct {
+		unsigned  cnt = 0;	// subword of the wide word
+	}  rst;
 
-		if(o == 0) {
+	void execute(
+		hls::stream<tensor<T, NI>> &in,
+		hls::stream<tensor<T, NO>> &out
+	) {
+#pragma HLS pipeline II=1 style=flp
+#pragma HLS reset variable=rst
+		// dispatch by tag rather than C++17 if constexpr: the testbench
+		// stays C++14 for the front end of Vitis HLS 2024.2
+		step(in, out, std::integral_constant<int, (NI > NO) - (NI < NO)>());
+	}
+
+private:
+	// narrow: a wide input word leaves as K subwords
+	void step(hls::stream<tensor<T, NI>> &in, hls::stream<tensor<T, NO>> &out, std::integral_constant<int, 1>) {
+#pragma HLS inline
+		if(rst.cnt == 0) {
 			if(in.empty())  return;
-			ei = in.read().template reshape<T, NI/NO, NO>();
+			buf = in.read().template reshape<T, K, E>();
 		}
-		out.write(ei.slice(0));
-		ei.slice(NI/NO-2, 0) = ei.slice(NI/NO-1, 1);
-		if(o++ == NI/NO-1)  o = 0;
+		out.write(buf.slice(0));
+		buf.slice(K-2, 0) = buf.slice(K-1, 1);
+		if(rst.cnt++ == K-1)  rst.cnt = 0;
+	}
 
-	} else if constexpr(NI == NO) {
+	// pass-through
+	void step(hls::stream<tensor<T, NI>> &in, hls::stream<tensor<T, NO>> &out, std::integral_constant<int, 0>) {
+#pragma HLS inline
 		if(!in.empty())  out.write(in.read());
+	}
 
-	} else {
-		static tensor<T, NO/NI, NI>  eo;
-		static unsigned  i = 0;
-#pragma HLS reset variable=eo off
-#pragma HLS reset variable=i
-
+	// widen: K input subwords leave as a wide word
+	void step(hls::stream<tensor<T, NI>> &in, hls::stream<tensor<T, NO>> &out, std::integral_constant<int, -1>) {
+#pragma HLS inline
 		if(!in.empty()) {
-			eo.slice(NO/NI-2, 0) = eo.slice(NO/NI-1, 1);
-			eo.slice(NO/NI-1) = in.read();
-			if(i++ == NO/NI-1) {
-				i = 0;
-				out.write(eo.template reshape<T, NO>());
+			buf.slice(K-2, 0) = buf.slice(K-1, 1);
+			buf.slice(K-1) = in.read();
+			if(rst.cnt++ == K-1) {
+				rst.cnt = 0;
+				out.write(buf.template reshape<T, NO>());
 			}
 		}
 	}
-}
+
+}; // DWC
+
+} // namespace finn
 
 #endif
