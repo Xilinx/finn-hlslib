@@ -11,7 +11,7 @@ namespace {
 	hls::stream<tensor<TI, PE>>  src("src");
 	hls::stream<tensor<TO, PE>>  dst("dst");
 #if THRESHOLDING_SEL
-	hls::stream<thresholding_set_t<SETS>>  sel("sel");
+	hls::stream<finn::thresholding_set_t<SETS>>  sel("sel");
 #endif
 #if THRESHOLDING_CFG
 	hls::stream<cfg_t>  cfg("cfg");
