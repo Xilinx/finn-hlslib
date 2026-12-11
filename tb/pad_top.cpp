@@ -7,11 +7,14 @@
 #include "pad_top.hpp"
 #include "pad.hpp"
 
+static finn::Pad<vec_t, H, W, CF, PAD_N, PAD_E, PAD_S, PAD_W, SY, SX, EAGER>  padding;
+
 void pad_top(
 	hls::stream<vec_t> &src,
 	hls::stream<vec_t> &dst
 ) {
 #pragma HLS interface ap_ctrl_none port=return
 #pragma HLS dataflow disable_start_propagation
-	pad<H, W, CF, PAD_N, PAD_E, PAD_S, PAD_W, SY, SX, EAGER>(src, dst);
+FINN_RESET(padding)
+	padding.execute(src, dst);
 }
