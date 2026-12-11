@@ -1,0 +1,12 @@
+#include "topk_top.hpp"
+
+static finn::TopK<N, K, TI, PE, TO>  top_k;
+
+void Testbench_topk(
+	hls::stream<src_t> &src,
+	hls::stream<dst_t> &dst
+) {
+#pragma HLS interface ap_ctrl_none port=return
+FINN_RESET(top_k)
+	top_k.execute(src, dst);
+}
