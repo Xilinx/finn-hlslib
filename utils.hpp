@@ -49,7 +49,6 @@
 #define UTILS_HPP
 
 #include <limits>
-#include <fstream>
 #include <cstddef>
 
 #include <ap_int.h>
@@ -60,6 +59,37 @@
 #endif
 
 #include "bitimage.hpp"
+
+//- Kernel Object Reset -----------------------------------------------------
+
+/**
+ * Resets the kernel object obj from the scope that declares it: the reset
+ * clears its public member rst, the state that must start defined after a
+ * reset (storage such as buffers and masked accumulators stays outside rst):
+ *
+ *	finn::Dotp<PE, SIMD, WMEM, TA>  dot;	// at namespace scope: no guarded init
+ *	void top(...) {
+ *		...
+ *	FINN_RESET(dot)
+ *		dot.execute(wgt, src, dst);
+ *	}
+ *
+ * A kernel class resets rst itself by `#pragma HLS reset variable=rst` in its
+ * member functions. Vitis HLS honours that from 2025.2 only: earlier releases
+ * ignore a reset pragma on a member (warning HLS 207-5555 on 2024.x, silently
+ * on 2023.2 and 2025.1), so that rst would only hold its power-on values.
+ * FINN_RESET covers these releases and expands to nothing from 2025.2 on
+ * (by XILINX_HLS_VERSION_RELEASE of utils/hls_version.h) and wherever the
+ * release is unknown, e.g. in a plain C++ build. Write it at every
+ * instantiation regardless of the release.
+ */
+#define FINN_STR(...)  #__VA_ARGS__
+#define FINN_PRAGMA(...)  _Pragma(FINN_STR(__VA_ARGS__))
+#if defined(XILINX_HLS_VERSION_RELEASE) && (XILINX_HLS_VERSION_RELEASE < 20252)
+# define FINN_RESET(...)  FINN_PRAGMA(HLS reset variable=__VA_ARGS__.rst)
+#else
+# define FINN_RESET(...)
+#endif
 
 //- Compile-Time Functions --------------------------------------------------
 
@@ -77,13 +107,6 @@ constexpr unsigned gcd(T  a, T  b) {
 		return  (r == 0)? b : gcd(b, r);
 	}
 }
-//- Helpers to get hold of types ---------------------------------------------
-template<typename T> struct first_param {};
-template<typename R, typename A, typename... Args>
-struct first_param<R (*)(A, Args...)> { typedef A  type; };
-template<typename C, typename R, typename A, typename... Args>
-struct first_param<R (C::*)(A, Args...)> { typedef A  type; };
-
 //- Resource Representatives -------------------------------------------------
 class ap_resource_dflt {};
 class ap_resource_lut {};
@@ -93,34 +116,6 @@ class ap_resource_lutram {};
 class ap_resource_bram {};
 class ap_resource_uram {};
 
-/**
- * \brief   Stream logger - Logging call to dump on file - not synthezisable
- *
- *
- * \tparam     BitWidth    Width, in number of bits, of the input (and output) stream
- *
- * \param      layer_name   File name of the dump
- * \param      log          Input (and output) stream
- *
- */
-template < unsigned int BitWidth >
-void logStringStream(const char *layer_name, hls::stream<ap_uint<BitWidth>> &log){
-    std::ofstream ofs(layer_name);
-    hls::stream<ap_uint<BitWidth>> tmp_stream;
-	
-  while(!log.empty()){
-    ap_uint<BitWidth> tmp = (ap_uint<BitWidth>) log.read();
-    ofs << std::hex << tmp << std::endl;
-    tmp_stream.write(tmp);
-  }
-
-  while(!tmp_stream.empty()){
-    ap_uint<BitWidth> tmp = tmp_stream.read();
-    log.write((ap_uint<BitWidth>) tmp);
-  }
-
-  ofs.close();
-}
 
 //- Type Traits -------------------------------------------------------------
 
@@ -250,10 +245,16 @@ public:
 };
 
 //- Streaming Copy ----------------------------------------------------------
-template<typename T>
-void move(hls::stream<T> &src, hls::stream<T> &dst) {
+namespace finn {
+	/** Stream copy: per invocation, moves one element when available. No state. */
+	class Move {
+	public:
+		template<typename  T>
+		void execute(hls::stream<T> &src, hls::stream<T> &dst) {
 #pragma HLS pipeline II=1 style=flp
-	if(!src.empty())  dst.write(src.read());
+			if(!src.empty())  dst.write(src.read());
+		}
+	};
 }
 
 //- Modulus Counter ---------------------------------------------------------
