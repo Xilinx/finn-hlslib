@@ -1,0 +1,9 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	vpc: vector pack converter between different lane parallelism.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+read_sv	vpc.sv

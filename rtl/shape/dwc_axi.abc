@@ -1,0 +1,11 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dwc_axi: AXI-Stream adapter of the data width converter vpc.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	vpc
+read_sv	dwc_axi.sv
+setup_tb	dwc_axi_tb

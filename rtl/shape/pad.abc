@@ -1,0 +1,14 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	pad: generic padding of folded feature maps and token sequences.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#
+# pad_tb runs its ten configurations itself, eager and lazy, with and without
+# random gaps and backpressure (FINN: test_fpgadataflow_dotp_rtl[pad_tb]).
+#############################################################################
+
+read_sv	pad.sv
+setup_tb	pad_tb
+require_result

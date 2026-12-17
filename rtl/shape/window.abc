@@ -1,0 +1,15 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	window: sliding-window server by shift reuse over delay lines.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#
+# window_tb runs its 17 configurations itself (mux and shift selection, random
+# and full rate) and prints WINDOW_TB PASS/FAIL rather than RESULT; errors are
+# reported through $error.
+#############################################################################
+
+import	@infra/delay_line
+read_sv	window.sv
+setup_tb	window_tb
