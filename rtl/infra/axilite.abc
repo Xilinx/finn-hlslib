@@ -7,3 +7,6 @@
 
 read_sv  axilite.sv
 setup_tb axilite_tb
+require_result
+config folded {IP_DATA_WIDTH=83}
+config single {IP_DATA_WIDTH=17}

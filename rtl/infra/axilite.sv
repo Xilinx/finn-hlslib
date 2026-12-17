@@ -80,14 +80,8 @@ module axilite #(
 	uwire  clr_wr;
 	uwire  snk_re;
 	always_ff @(posedge aclk) begin
-		if(rst || clr_rd) begin
-			RAddr <= '{ vld: 0, val: 'x };
-			RLock <= 0;
-		end
-		else begin
-			if(!RAddr.vld)  RAddr <= '{ vld: arvalid, val: araddr >> BSEL_BITS };
-			if(snk_re)      RLock <= 1;
-		end
+		if(rst || clr_rd)    RAddr <= '{ vld: 0, val: 'x };
+		else if(!RAddr.vld)  RAddr <= '{ vld: arvalid, val: araddr >> BSEL_BITS };
 	end
 	always_ff @(posedge aclk) begin
 		if(rst || clr_wr) begin
@@ -124,6 +118,12 @@ module axilite #(
 	// Read
 	uwire  src_ack;
 	uwire [DATA_WIDTH-1:0]  src_data;
+	// Hold the read lock until its reply arrives, even after the address was
+	// released. The reply buffer then blocks further reads until it is taken.
+	always_ff @(posedge aclk) begin
+		if(rst || src_ack)  RLock <= 0;
+		else if(snk_re)     RLock <= 1;
+	end
 	always_ff @(posedge aclk) begin
 		if(rst)           RData <= '{ vld: 0, val: 'x };
 		else if(src_ack)  RData <= '{ vld: 1, val: src_data };
