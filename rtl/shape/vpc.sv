@@ -80,6 +80,9 @@ module vpc #(
 	localparam int unsigned  TRNO = 1 + (N0-1)/PO0;	// output transactions per vector
 	localparam int unsigned  OLAST = (N0 < NN)? PO : N - (TRNO-1)*PO;	// valid output lanes on last beat (1..PO)
 
+	localparam int unsigned  TRNV = 1 + (N-1)/PO;	// output transactions per unreduced vector
+	localparam int unsigned  OLASTV = N - (TRNV-1)*PO;	// its valid output lanes on last beat (1..PO)
+
 	uwire  itrn = ivld && irdy;
 	uwire  otrn = ovld && ordy;
 
@@ -547,8 +550,20 @@ module vpc #(
 
 	end : genGeneric
 
+	// The reduced N0 does not see the padded last beat: count the TRNV beats of a vector.
+	uwire  olast_vec;
+	if(!PAD_ZEROS || (OLASTV == OLAST))  assign  olast_vec = olast_beat;
+	else begin : genOlastV
+		logic signed [$clog2((TRNV > 1)? TRNV : 2):0]  OBeat = 1-TRNV;
+		always_ff @(posedge clk) begin
+			if(rst)  OBeat <= 1-TRNV;
+			else     OBeat <= OBeat + ((olast_vec && otrn)? -TRNV : 0) + otrn;
+		end
+		assign	olast_vec = !OBeat[$left(OBeat)];
+	end : genOlastV
+
 	for(genvar  p = 0; p < PO; p++) begin : genOdat
-		assign	odat[p] = (!PAD_ZEROS || p < OLAST || !olast_beat)? odat_raw[p/GCD][(p%GCD)*W +: W] : '0;
+		assign	odat[p] = (!PAD_ZEROS || p < OLASTV || !olast_vec)? odat_raw[p/GCD][(p%GCD)*W +: W] : '0;
 	end : genOdat
 
 `default_nettype wire
