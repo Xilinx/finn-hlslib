@@ -1,0 +1,9 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+import	fifo skid local_weight_buffer axi_dma_rd_u
+
+read_sv fetch_weights.sv

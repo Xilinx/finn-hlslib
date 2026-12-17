@@ -1,0 +1,9 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+import	fifo axi_dma_rd_a axi_dma_wr_a
+
+read_sv cdma_a.sv

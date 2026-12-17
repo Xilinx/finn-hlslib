@@ -1,0 +1,9 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+# clk2x_gen.tcl configures and gates instances of clk2x_domain in a block design
+read_sv  clk2x_domain.v
+read_xdc impl clk2x_domain.xdc

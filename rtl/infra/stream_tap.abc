@@ -1,0 +1,10 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+import	skid
+
+read_sv  stream_tap.sv
+setup_tb stream_tap_tb

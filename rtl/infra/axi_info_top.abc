@@ -1,0 +1,8 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+# axi_info/ is a packaged IP (component.xml), also read as an IP repository
+read_sv axi_info/hdl/axi_info.sv axi_info/hdl/axi_info_top.sv

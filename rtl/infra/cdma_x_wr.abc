@@ -1,0 +1,8 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+# instantiates the AXI DataMover IP cdma_datamover_wr, which FINN creates
+read_sv cdma_x_wr.sv

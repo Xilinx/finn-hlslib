@@ -1,0 +1,12 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+read_sv  fifo_gauge.sv
+# fifo_gauge_trace_tb runs fifo_gauge_tb and compares the logged trace with
+# its reference (formerly fifo/sim.sh).
+setup_tb fifo_gauge_trace_tb fifo_gauge_tb.sv
+require_result
