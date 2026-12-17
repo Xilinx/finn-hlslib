@@ -10,14 +10,20 @@
 
 #include <hls_stream.h>
 #include <ap_int.h>
+#include <ap_float.h>
 
 #include "tensor.hpp"
 
-// Testbench Configuration Selection, set by pad.tcl
+// Testbench Configuration Selection, set by pad.hbc
 //	PAD_CFG		PAD Geometry, see below.
 //	PAD_EAGER	1: Eager, 0: Lazy
+//	PAD_TYPE	Element type: 0 ap_int<8> (default), 1 half, 2 ap_fixed<8,4>,
+//			3 ap_float<16,5>
 #if !defined(PAD_CFG) || !defined(PAD_EAGER)
-# error "PAD_CFG and PAD_EAGER must be defined, see pad.tcl."
+# error "PAD_CFG and PAD_EAGER must be defined, see pad.hbc."
+#endif
+#ifndef PAD_TYPE
+# define PAD_TYPE 0
 #endif
 
 constexpr unsigned  C  = 8;  // Channels
@@ -79,7 +85,21 @@ constexpr bool  EAGER = PAD_EAGER != 0;
 
 static_assert(C % PE == 0, "PE must divide channel count.");
 
+#if PAD_TYPE == 0
 using  val_t = ap_int<8>;
+constexpr unsigned  EW = 8;	// expected width of the element bit image
+#elif PAD_TYPE == 1
+using  val_t = half;
+constexpr unsigned  EW = 16;
+#elif PAD_TYPE == 2
+using  val_t = ap_fixed<8, 4>;
+constexpr unsigned  EW = 8;
+#elif PAD_TYPE == 3
+using  val_t = ap_float<16, 5>;
+constexpr unsigned  EW = 16;
+#else
+# error "Unknown PAD_TYPE."
+#endif
 using  vec_t = tensor<val_t, PE>;
 
 constexpr unsigned  CF = C / PE;

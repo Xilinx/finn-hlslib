@@ -7,6 +7,9 @@
 #include "pad_top.hpp"
 #include "shape/pad.hpp"
 
+static_assert(width_v<val_t> == EW, "Unexpected width of the element bit image.");
+static_assert(vec_t::width == PE*EW, "Unexpected width of the packed beat.");
+
 static finn::Pad<vec_t, H, W, CF, PAD_N, PAD_E, PAD_S, PAD_W, SY, SX, EAGER>  padding;
 
 void pad_top(

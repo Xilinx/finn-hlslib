@@ -23,19 +23,29 @@ constexpr unsigned  NEXT = EAGER? LEAD : 0;	// emitted ahead of the input of the
 
 static tensor<val_t, C>  ifm[NF][H][W];
 
+// The n-th input element: n itself for integers, a scrambled bit pattern otherwise
+static val_t elem(unsigned const  n) {
+#if PAD_TYPE == 0
+	return  val_t(n);
+#else
+	return  from_bitimage<val_t>(ap_uint<EW>(n * 2654435761u >> (32-EW)));
+#endif
+}
+
 int main() {
 
 	// Materialize input frames
 	{
-		val_t  v = 1;
+		unsigned  n = 1;
 		for(unsigned  f = 0; f < NF; f++)
 			for(unsigned  h = 0; h < H; h++)
 				for(unsigned  w = 0; w < W; w++)
 					for(unsigned  c = 0; c < C; c++)
-						ifm[f][h][w][c] = v++;
+						ifm[f][h][w][c] = elem(n++);
 	}
 
-	// Reference: padded frames in raster order (channel-folded).
+	// Reference: padded frames in raster order (channel-folded), padding of all-zero bit images.
+	vec_t const  zero(ap_uint<vec_t::width>(0));
 	std::vector<vec_t>  ref;
 	for(unsigned  f = 0; f < NF; f++) {
 		for(signed  ho = -signed(PAD_N); ho < signed(HI + PAD_S); ho++) {
@@ -44,13 +54,13 @@ int main() {
 					(ho >= 0) && (ho < signed(HI)) && (ho % SY == 0) &&
 					(wo >= 0) && (wo < signed(WI)) && (wo % SX == 0);
 				for(unsigned  cf = 0; cf < CF; cf++) {
-					ref.push_back(img? ifm[f][ho/SY][wo/SX].slice<PE>(cf*PE) : vec_t(val_t(0)));
+					ref.push_back(img? ifm[f][ho/SY][wo/SX].slice<PE>(cf*PE) : zero);
 				}
 			}
 		}
 	}
 	// Leading padding of the frame following the last, emitted ahead of its input if eager
-	for(unsigned  i = 0; i < NEXT; i++)  ref.push_back(vec_t(val_t(0)));
+	for(unsigned  i = 0; i < NEXT; i++)  ref.push_back(zero);
 
 	// Feed all frames
 	hls::stream<vec_t>  src;
@@ -90,7 +100,7 @@ int main() {
 	if(!errors) {
 		std::cout
 			<< "Test passed: " << idx << " outputs verified (cfg " << PAD_CFG
-			<< (EAGER? ", eager" : ", lazy") << ")." << std::endl;
+			<< (EAGER? ", eager" : ", lazy") << ", type " << PAD_TYPE << ")." << std::endl;
 	}
 	return  errors;
 }

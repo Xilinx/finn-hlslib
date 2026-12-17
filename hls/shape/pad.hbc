@@ -5,7 +5,9 @@
 # @author	Thomas B. Preußer <thomas.preusser@amd.com>
 # @author	Alexander Klassen <klassen9@gmx.de>
 # @brief	pad<>: csim, synthesis and cosim of all configurations (PAD_CFG, see
-#		pad_top.hpp) with both handshake semantics (PAD_EAGER).
+#		pad_top.hpp) with both handshake semantics (PAD_EAGER), and of
+#		some with the element types half, ap_fixed<8,4> and
+#		ap_float<16,5> (PAD_TYPE).
 #############################################################################
 set hbc_caller_dir [file normalize [file dirname [info script]]]
 source [file join $hbc_caller_dir ../hbc.tcl]
@@ -19,4 +21,7 @@ run_test pad -config c3_eager1 -cflags {-DPAD_CFG=3 -DPAD_EAGER=1}
 run_test pad -config c3_eager0 -cflags {-DPAD_CFG=3 -DPAD_EAGER=0}
 run_test pad -config c4_eager1 -cflags {-DPAD_CFG=4 -DPAD_EAGER=1}
 run_test pad -config c4_eager0 -cflags {-DPAD_CFG=4 -DPAD_EAGER=0}
+run_test pad -config c0_eager1_half -cflags {-DPAD_CFG=0 -DPAD_EAGER=1 -DPAD_TYPE=1}
+run_test pad -config c2_eager0_fixed -cflags {-DPAD_CFG=2 -DPAD_EAGER=0 -DPAD_TYPE=2}
+run_test pad -config c0_eager1_float -cflags {-DPAD_CFG=0 -DPAD_EAGER=1 -DPAD_TYPE=3}
 exit

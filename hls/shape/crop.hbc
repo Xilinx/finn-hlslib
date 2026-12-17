@@ -1,0 +1,18 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+# @brief	Crop: csim, synthesis and cosim of crop_top over the geometries
+#		(CROP_CFG, see crop_top.hpp) and the element types (CROP_TYPE).
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+run_test crop -config c0 -cflags {-DCROP_CFG=0} -ii 1
+run_test crop -config c1 -cflags {-DCROP_CFG=1 -DCROP_TYPE=4} -ii 1
+run_test crop -config c2 -cflags {-DCROP_CFG=2} -ii 1
+run_test crop -config c3 -cflags {-DCROP_CFG=3} -ii 1
+run_test crop -config c0_half -cflags {-DCROP_CFG=0 -DCROP_TYPE=1} -ii 1
+run_test crop -config c0_fixed -cflags {-DCROP_CFG=0 -DCROP_TYPE=2} -ii 1
+run_test crop -config c0_float -cflags {-DCROP_CFG=0 -DCROP_TYPE=3} -ii 1
+exit

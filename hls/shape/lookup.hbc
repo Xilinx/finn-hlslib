@@ -1,0 +1,50 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+# @brief	Lookup: csim, synthesis and cosim of lookup_top over embedded
+#		tables (LOOKUP_CFG, see lookup_top.hpp) and of lookup_ext_top
+#		over tables in external memory (LOOKUP_EXT_CFG).
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+
+# Writes the table of configuration cfg as FINN generates it (embeddings.hpp:
+# n embeddings of d elements of type etype, ew bits wide, signed or not, with
+# frac fractional bits) into a directory of its own in build/hls/ and returns
+# the include flag for it. Element j of embedding i is the bit pattern of
+# embedding_bits() in lookup_tb.cpp.
+proc embeddings {cfg n d etype ew signed frac} {
+	set dir [file normalize [file join $::hbc_root .. build hls shape lookup_${cfg}.tbl]]
+	if { [info exists ::env(HBC_CONFIG)] && $::env(HBC_CONFIG) ne {} && $::env(HBC_CONFIG) ne $cfg } {
+		return "-I$dir"
+	}
+	set rows {}
+	for {set i 0} {$i < $n} {incr i} {
+		set row {}
+		for {set j 0} {$j < $d} {incr j} {
+			set r [expr {((($i*$d + $j + 1) * 2654435761) & 0xFFFFFFFF) >> (32-$ew)}]
+			if { $signed && $r >= (1 << ($ew-1)) } { incr r [expr {-(1 << $ew)}] }
+			lappend row [expr {$frac? $r / double(1 << $frac) : $r}]
+		}
+		lappend rows "{[join $row {, }]}"
+	}
+	file mkdir $dir
+	set f [open [file join $dir embeddings.hpp] w]
+	puts $f "tensor<$etype, $d> embeddings\[$n\] = \n{[join $rows ",\n"]};"
+	close $f
+	return "-I$dir"
+}
+
+run_test lookup -config l0 -ii 1 -cflags "-DLOOKUP_CFG=0 [embeddings l0 130 25 {ap_fixed<8, 2>} 8 1 6]"
+run_test lookup -config l1 -ii 1 -cflags "-DLOOKUP_CFG=1 [embeddings l1 1000 4 {ap_int<16>} 16 1 0]"
+run_test lookup -config l2 -ii 1 -cflags "-DLOOKUP_CFG=2 [embeddings l2 5 1 {ap_uint<3>} 3 0 0]"
+
+# No cosim: Vitis HLS co-simulates ap_ctrl_none designs only if combinational,
+# pipelined at II=1 or with stream ports only (COSIM 212-345), and LookupExt
+# takes an m_axi and s_axilite ports at II=EmbeddingSize+9.
+set ext {-top lookup_ext_top -src lookup_ext_top.cpp -tb lookup_ext_tb.cpp -stages {csim csynth}}
+run_test lookup -config x0 {*}$ext -cflags {-DLOOKUP_EXT_CFG=0}
+run_test lookup -config x1 {*}$ext -cflags {-DLOOKUP_EXT_CFG=1}
+exit

@@ -84,7 +84,7 @@ public:
 		bool  lead = true;	// leading padding of the frame pending, only used if !EAGER
 	}  rst;
 
-	void execute(hls::stream<T> &src, hls::stream<T> &dst, T const &pad_val = T{0,}) {
+	void execute(hls::stream<T> &src, hls::stream<T> &dst, T const &pad_val = from_bitimage<T>(0)) {
 #pragma HLS function_instantiate variable=pad_val
 #pragma HLS pipeline II=1 style=flp
 #pragma HLS reset variable=rst
