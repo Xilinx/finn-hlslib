@@ -1,0 +1,10 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	pwpolyf_dspfp32: DSPFP32 fused multiply-add, the Horner stage of
+#	pwpolyf and softmaxf.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+read_sv	pwpolyf_dspfp32.sv

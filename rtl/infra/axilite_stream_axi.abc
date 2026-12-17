@@ -1,0 +1,13 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	axilite_stream_axi: canonical AXI top of axilite_stream; lockstep testbench against
+#	axilite_stream.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	axilite_stream
+read_sv	axilite_stream_axi.sv
+setup_tb	axilite_stream_axi_tb
+require_result

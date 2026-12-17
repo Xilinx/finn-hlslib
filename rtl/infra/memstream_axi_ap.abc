@@ -1,0 +1,13 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	memstream_axi_ap: canonical AXI top of memstream_axi (ap_clk, ap_clk2x, ap_rst_n);
+#	lockstep testbench against memstream_axi.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	memstream_axi
+read_sv	memstream_axi_ap.sv
+setup_tb	memstream_axi_ap_tb
+require_result

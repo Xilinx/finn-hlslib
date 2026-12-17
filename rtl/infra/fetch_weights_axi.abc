@@ -1,0 +1,20 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	fetch_weights_axi: canonical AXI top of fetch_weights with the vpc
+#	composition and the EN_MLO/HAS_BASE_ADDRESS switches of FINN's
+#	fetch_weights_wrapper (DotProd mem_mode external_mem); testbench against
+#	a simulated external memory.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	fetch_weights @shape/vpc
+read_sv	fetch_weights_axi.sv
+setup_tb	fetch_weights_axi_tb axi_mm_sim.sv
+require_result
+
+config	direct	{TH=1 PE=2 SIMD=4 MW=8 MH=6 WEIGHT_WIDTH=4 N_REPS=2 DATA_BITS=64 EN_MLO=1 HAS_BASE_ADDRESS=1}
+config	direct_nomlo	{TH=1 PE=2 SIMD=4 MW=8 MH=6 WEIGHT_WIDTH=4 N_REPS=2 DATA_BITS=64 EN_MLO=0 HAS_BASE_ADDRESS=0}
+config	tiled	{TH=4 PE=2 SIMD=4 WSIMD=2 MW=8 MH=6 WEIGHT_WIDTH=5 N_REPS=3 DATA_BITS=64 EN_MLO=1 HAS_BASE_ADDRESS=0}
+config	tiled_base	{TH=2 PE=2 SIMD=4 WSIMD=4 MW=12 MH=4 WEIGHT_WIDTH=3 N_REPS=2 DATA_BITS=32 EN_MLO=1 HAS_BASE_ADDRESS=1}

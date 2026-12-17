@@ -1,0 +1,18 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dynamic_load_axi: canonical AXI top of dynamic_load with the tile
+#	split of FINN's dynamic_load_wrapper (DotProd mem_mode dynamic);
+#	testbench with whole and split tiles.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	dynamic_load @shape/dwc_axi
+read_sv	dynamic_load_axi.sv
+setup_tb	dynamic_load_axi_tb
+require_result
+
+config	whole	{PE=2 SIMD=3 MW=6 MH=4 WEIGHT_WIDTH=4 N_REPS=3 WSIMD=6}
+config	split	{PE=2 SIMD=4 MW=8 MH=4 WEIGHT_WIDTH=3 N_REPS=2 WSIMD=2}
+config	split_odd	{PE=4 SIMD=2 MW=4 MH=8 WEIGHT_WIDTH=5 N_REPS=1 WSIMD=4}

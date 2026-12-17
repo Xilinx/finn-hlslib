@@ -1,0 +1,12 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	layernorm_axi: canonical AXI top of layernorm; lockstep testbench against layernorm.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	layernorm
+read_sv	layernorm_axi.sv
+setup_tb	layernorm_axi_tb
+require_result

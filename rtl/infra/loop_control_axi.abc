@@ -1,0 +1,17 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	loop_control_axi: canonical AXI top of loop_control (MLO) with the base-address
+#	selection of FINN's loop_control_wrapper; lockstep testbench against
+#	loop_control, with and without HAS_BASE_ADDRESS.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	loop_control
+read_sv	loop_control_axi.sv
+setup_tb	loop_control_axi_tb axi_mm_sim.sv
+require_result
+
+config	base	{HAS_BASE_ADDRESS=1}
+config	nobase	{HAS_BASE_ADDRESS=0}

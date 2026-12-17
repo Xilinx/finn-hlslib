@@ -1,0 +1,12 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	pad_axi: canonical AXI top of pad; lockstep testbench against pad.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	pad
+read_sv	pad_axi.sv
+setup_tb	pad_axi_tb
+require_result

@@ -1,0 +1,18 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	softmaxf_axi: canonical AXI top of softmaxf with the per-lane
+#	int_to_fp32 input conversion of FINN's softmax wrapper; testbench with
+#	FP32, signed and unsigned integer input.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	softmaxf @arith/int_to_fp32
+read_sv	softmaxf_axi.sv
+setup_tb	softmaxf_axi_tb
+require_result
+
+config	fp32	{N=12 SIMD=3 FP32_PASSTHROUGH=1 WIDTH=32}
+config	int8	{N=8 SIMD=2 FP32_PASSTHROUGH=0 WIDTH=8 SIGNED=1}
+config	uint4	{N=16 SIMD=4 FP32_PASSTHROUGH=0 WIDTH=4 SIGNED=0}

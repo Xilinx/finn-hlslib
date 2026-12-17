@@ -1,0 +1,17 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	fifo_axi: canonical AXI top of fifo, or of fifo_gauge with GAUGE
+#	(FINN's FIFO template under FINN_SIMULATION); testbench for both.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	fifo fifo_gauge
+read_sv	fifo_axi.sv
+setup_tb	fifo_axi_tb
+require_result
+
+config	fifo	{DEPTH=37 GAUGE=0}
+config	fifo_block	{DEPTH=600 GAUGE=0 RAM_STYLE="block"}
+config	gauge	{DEPTH=37 GAUGE=1 DATA_LOGFILE="fifo_axi_gauge.log"}
