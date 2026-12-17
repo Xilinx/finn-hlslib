@@ -1,0 +1,30 @@
+name: pre commit checks
+
+on:
+  push:
+    branches:
+      - dev
+  pull_request:
+
+
+concurrency:
+  # Build every push to dev
+  # Only build the newest PR; cancel older builds of a PR
+  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  precommit:
+    name: pre-commit
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - run: |
+        pip install pre-commit
+        pre-commit run --all-files --show-diff-on-failure

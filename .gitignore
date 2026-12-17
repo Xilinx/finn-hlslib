@@ -1,0 +1,16 @@
+# Build trees and logs of the test runners (build/rtl, build/hls)
+/build/
+
+# By-products of tools run outside build/
+*.jou
+*.log
+*.pb
+.Xil/
+.crashReporter/
+
+__pycache__/
+.venv/
+
+# Linked locally from the canonical rule and skill copies
+.claude/rules
+.claude/skills
