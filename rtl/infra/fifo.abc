@@ -7,3 +7,4 @@
 
 read_sv  fifo.sv
 setup_tb fifo_tb
+require_result

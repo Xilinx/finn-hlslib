@@ -25,18 +25,26 @@ module fifo_tb;
 
 	//-----------------------------------------------------------------------
 	// Test Configurations
-	localparam int unsigned  TEST_COUNT = 14;
+	localparam int unsigned  TEST_COUNT = 18;
 	localparam int unsigned  DEPTHS[TEST_COUNT] = '{
-		2, 5, 17, 18, 33,  // shift: 2 min-SRL, 5 mid, 17 SRL16, 18 SRL32, 33 upper boundary
-		34, 50, 65, 257,   // distributed: 34 lower, 50 mid (MEM_SIZE>MEM_DEPTH),
-		                   //   65 tight (MEM_SIZE==MEM_DEPTH), 257 upper (256+oreg)
-		258, 750,          // block: 258 lower (single), 750 split
-		2100, 4113, 4200   // ultra: 4200 split, 2100/4113 single
+		2, 5, 17, 18, 32,       // shift: minimum, mid, SRL16/SRL32, capacity 33 upper end
+		33, 34, 50, 65, 256,    // distributed: capacity 34 lower end, mid, capacity 257 upper end
+		257, 258, 750, 2028,    // block: capacity 258 lower end, single/split, depth 2028 upper end
+		2029, 2100, 4113, 4200  // ultra: depth 2029 lower end, single and split memories
 	};
 
 	bit [TEST_COUNT-1:0]  done = '0;
 	always_comb begin
-		if(&done)  $finish;
+		if(&done) begin
+			$display("RESULT PASS top=fifo_tb stage=sim data_width=%0d tests=%0d", DATA_WIDTH, TEST_COUNT);
+			$finish;
+		end
+	end
+
+	initial begin
+		#100ms;
+		$display("RESULT FAIL timeout done=%h", done);
+		$fatal(1, "FIFO test timeout.");
 	end
 
 	//-----------------------------------------------------------------------
@@ -63,13 +71,57 @@ module fifo_tb;
 			.count, .maxcount
 		);
 
+		//- Deterministic Capacity and Drain -------------------------------
+		localparam int unsigned  CAPACITY = DEPTH + 1;
+		bit  FillDone = 0;
+		int unsigned  ComparedFill = 0;
+		int unsigned  ComparedRandom = 0;
+		initial begin
+			idat = 'x;
+			ivld = 0;
+			ordy = 0;
+			@(posedge clk iff !rst);
+			// Hold the output stalled and fill the advertised capacity first.
+			for(int unsigned  i = 0; i < CAPACITY; i++) begin
+				int unsigned  wait_cycles;
+				idat <= dat_t'(i);
+				ivld <= 1;
+				wait_cycles = 0;
+				do begin
+					@(posedge clk);
+					wait_cycles++;
+					assert(irdy || wait_cycles < 2*DEPTH + 16) else
+						$fatal(1, "Test #%0d (depth=%0d): Backpressure before advertised capacity, item=%0d.", t, DEPTH, i);
+				end while(!irdy);
+			end
+			ivld <= 0;
+			idat <= 'x;
+			@(negedge clk);
+			assert(count == CAPACITY && maxcount >= CAPACITY) else
+				$fatal(1, "Test #%0d (depth=%0d): Capacity mismatch, count=%0d maxcount=%0d expected=%0d.", t, DEPTH, count, maxcount, CAPACITY);
+
+			ordy <= 1;
+			for(int unsigned  i = 0; i < CAPACITY; i++) begin
+				@(posedge clk iff ovld);
+				assert(odat === dat_t'(i)) else
+					$fatal(1, "Test #%0d (depth=%0d): Fill output mismatch, got=%0x expected=%0x.", t, DEPTH, odat, dat_t'(i));
+				ComparedFill++;
+			end
+			ordy <= 0;
+			@(negedge clk);
+			assert(count == 0 && !ovld) else
+				$fatal(1, "Test #%0d (depth=%0d): Fill did not drain, count=%0d.", t, DEPTH, count);
+			$display("Test #%0d (depth=%0d): Capacity %0d filled and drained.", t, DEPTH, CAPACITY);
+			FillDone = 1;
+		end
+
 		//- Stimulus Feed ---------------
 		dat_t         Q[$];
 		int unsigned  BackCycles = 0;
 		initial begin
 			idat = 'x;
 			ivld = 0;
-			@(posedge clk iff !rst);
+			@(posedge clk iff FillDone);
 
 			repeat(TXNS) begin
 				static dat_t  dat = 0;
@@ -107,7 +159,7 @@ module fifo_tb;
 		//- Output Checker --------------
 		initial begin
 			ordy = 0;
-			@(posedge clk iff !rst);
+			@(posedge clk iff FillDone);
 
 			repeat(TXNS) begin
 				automatic dat_t  exp;
@@ -129,6 +181,7 @@ module fifo_tb;
 					$stop;
 				end
 				exp = Q.pop_front();
+			ComparedRandom++;
 				assert(odat === exp) else begin
 					$error("Test #%0d (depth=%0d): Output mismatch: %0x instead of %0x.", t, DEPTH, odat, exp);
 					$stop;
@@ -142,7 +195,7 @@ module fifo_tb;
 				$error("Test #%0d (depth=%0d): FIFO not drained, count=%0d.", t, DEPTH, count);
 				$stop;
 			end
-			assert(maxcount >= DEPTH) else begin
+			assert(maxcount >= CAPACITY) else begin
 				$error(
 					"Test #%0d (depth=%0d): Advertised capacity never reached, maxcount=%0d.",
 					t, DEPTH, maxcount
@@ -150,7 +203,9 @@ module fifo_tb;
 				$stop;
 			end
 
-			$display("Test #%0d (depth=%0d) completed, maxcount=%0d.", t, DEPTH, maxcount);
+			assert(ComparedFill == CAPACITY && ComparedRandom == TXNS) else
+				$fatal(1, "Test #%0d: Missing word comparisons.", t);
+			$display("COMPARE PASS top=fifo_tb stage=sim depth=%0d data_width=%0d fill_words=%0d random_words=%0d maxcount=%0d", DEPTH, DATA_WIDTH, ComparedFill, ComparedRandom, maxcount);
 			done[t] <= 1;
 		end
 	end : genTests
