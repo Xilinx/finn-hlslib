@@ -1,0 +1,12 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Lucian Petrica <lucianp@xilinx.com>
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+# @brief	QDMA stream conversion: csim, synthesis and cosim of qdma_conv_top.
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+run_test qdma_stream -top qdma_conv_top
+exit

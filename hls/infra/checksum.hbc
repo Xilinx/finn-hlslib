@@ -1,0 +1,13 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Checksum: csim and synthesis of Testbench_Checksum.
+#		No cosim: chk uses ap_vld (AXI-Lite in production), which cosim does
+#		not support with ap_ctrl_none.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+run_test checksum -top Testbench_Checksum -stages {csim csynth}
+exit

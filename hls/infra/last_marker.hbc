@@ -1,0 +1,13 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	TLAST insertion (finn::TLastMarkerOut) and removal (finn::TLastMarkerIn):
+#		csim with the first configuration, synthesis and cosim of each top.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+run_test last_marker -config out -top last_marker_out_top
+run_test last_marker -config in -top last_marker_in_top -stages {csynth cosim}
+exit

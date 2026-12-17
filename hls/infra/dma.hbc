@@ -1,0 +1,14 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	DMA kernels as FINN's IODMA uses them: csim with the first
+#		configuration, synthesis and cosim of each top.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+run_test dma -config mem2stream -top mem2stream_top
+run_test dma -config mem2stream_wrap -top mem2stream_wrap_top -stages {csynth cosim}
+run_test dma -config stream2mem -top stream2mem_top -stages {csynth cosim}
+exit
