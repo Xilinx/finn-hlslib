@@ -50,22 +50,24 @@
  *  min(TT)-1 or below, which is below all thresholds. The search pipeline
  *  then compares and registers the narrower clamped value.
  *
- *  The initial memory contents are supplied already split by stage through
- *  a class template INIT<S> specialized for every stage S < M with an inline
- *  accessor returning a function-local static. Unlike a static data member,
- *  such an accessor can be defined in a header shared by several translation
- *  units without C++17 inline variables (a static data member needs exactly
- *  one out-of-class definition, and constexpr is ruled out as the ap_* types
- *  are no literal types):
- *     template<> struct INIT<S> {
- *       static stage_rom<TT, PE, ROWS<<S> const &data() {
- *         static stage_rom<TT, PE, ROWS<<S> const  d = { ... };
- *         return  d;
- *       }
- *     };
- *  with data().data[pe][row*2^S + k] holding threshold (2k+1)*2^(M-1-S)-1 of
- *  channel cf*PE + pe in row = cf, or row = t*2^clog2(CF) + cf for set t if
- *  SETS > 1 (arbitrary values for out-of-scope separators and padding rows).
+ *  Each kernel object owns its stage memories as a chain of members, one
+ *  stage_rom<TT, PE, ROWS<<S> per stage S with data[pe][row*2^S + k] holding
+ *  threshold (2k+1)*2^(M-1-S)-1 of channel cf*PE + pe in row = cf, or
+ *  row = t*2^clog2(CF) + cf for set t if SETS > 1 (arbitrary values for
+ *  out-of-scope separators and padding rows). The initial contents are set
+ *  by aggregate initialization of the kernel object at namespace scope,
+ *  which lists the contents D(S) = { { pe 0 entries }, { pe 1 entries }, ... }
+ *  of every stage nested by the stage chain:
+ *     static finn::Thresholding<...>  thr = { C(0) };
+ *     C(S) = { {{ D(S) }}, C(S+1) },  C(M-1) = { {{ D(M-1) }} }
+ *  The initializer must be spelled out at the definition of the object:
+ *  Vitis HLS then turns it into the initial memory contents and honours
+ *  the storage binding. Copy-initialization from another object (a const
+ *  object, a stage_rom per stage or a function returning one) also yields
+ *  initialized memories but drops their storage binding (rom_1p falls back
+ *  to an automatic choice), and constexpr is ruled out as the ap_* types
+ *  are no literal types. Two objects thus have distinct memories, also with
+ *  identical contents.
  *
  *  Runtime-writable thresholds: A kernel variant with a configuration
  *  stream keeps the thresholds in writable stage memories (ram_1p) rather
@@ -77,9 +79,13 @@
  *  i.e. the fields t | cf | pe | n from the MSB, each clog2 of its count
  *  wide (the set field is absent for SETS = 1). The threshold n resides in
  *  stage S = M-1-ctz(n+1) at in-row index k = (n+1) >> (M-S), i.e. in the
- *  stage whose result bit is the lowest zero bit of n. An INIT<S> without a
- *  data() accessor leaves writable memories uninitialized (zero); it still
- *  names the kernel instance owning the memories.
+ *  stage whose result bit is the lowest zero bit of n. A writable object
+ *  defined without initializer starts with zero thresholds. Being members
+ *  of one object, the writable stage memories are not told apart by the
+ *  dependence analysis of Vitis HLS, which costs two cycles of latency and
+ *  much logic. They are thus declared free of false write-after-read
+ *  dependences: per invocation, a PE memory is either written or read, and
+ *  all accesses to a memory fall into the same stage of the II=1 pipeline.
  *
  *  The storage of a stage memory is selected by its depth ROWS*2^S:
  *   - URAM   if DEPTH_TRIGGER_URAM != 0 and depth >= DEPTH_TRIGGER_URAM,
@@ -92,9 +98,6 @@
  *  initializer of a URAM RAM into runtime writes of every entry, which
  *  ruins the II. URAM is thus only available to writable memories without
  *  initial contents.
- *
- *  The static memories are owned by INIT<S>-specific instantiations so that
- *  two kernel instances must use distinct INIT templates.
  *
  *  Interfaces: The kernel runs as a free-running (flp) pipeline. On the
  *  AXI-Stream ports of a top function, the input register slice may be
@@ -120,7 +123,8 @@ namespace finn {
 
 /**
  * Contents of one stage memory: data[pe][row*2^S + k].
- * Wrapped in a struct so that a stage memory can be copy-initialized.
+ * Wrapped in a struct, which nests in the aggregate initializer of a kernel
+ * object (see file description).
  */
 template<typename  T, unsigned  PE, unsigned  D>
 struct stage_rom {
@@ -267,34 +271,6 @@ namespace thresholding {
 		}
 	};
 
-	/** Whether INIT provides initial contents through a data() accessor. */
-	template<typename  INIT, typename = void>
-	struct has_data : std::false_type {};
-	template<typename  INIT>
-	struct has_data<INIT, decltype(void(INIT::data()))> : std::true_type {};
-
-	/**
-	 * Initial contents of a stage memory: INIT::data() if provided, zero
-	 * otherwise.
-	 */
-	template<typename  INIT, typename  TT, unsigned  PE, unsigned  D, bool = has_data<INIT>::value>
-	struct stage_init {
-		static constexpr bool  HAS_DATA = true;
-		static_assert(std::is_same<typename std::decay<decltype(INIT::data())>::type, stage_rom<TT, PE, D>>::value,
-			"INIT<S>::data() must return a stage_rom<TT, PE, ROWS<<S>.");
-		static stage_rom<TT, PE, D> const &data() {
-			return  INIT::data();
-		}
-	};
-	template<typename  INIT, typename  TT, unsigned  PE, unsigned  D>
-	struct stage_init<INIT, TT, PE, D, false> {
-		static constexpr bool  HAS_DATA = false;
-		static stage_rom<TT, PE, D> const &data() {
-			static stage_rom<TT, PE, D> const  zero = {};
-			return  zero;
-		}
-	};
-
 	/**
 	 * Access port of a stage memory: one access per PE to its own memory per
 	 * invocation, either a read into thr or, if writable and we[pe], a write
@@ -322,83 +298,92 @@ namespace thresholding {
 	}
 
 	/**
-	 * Stage memory, ROM (WR = false) or writable RAM (WR = true).
+	 * Stage memory of D rows per PE, ROM (WR = false) or writable RAM
+	 * (WR = true): access() performs one access per PE to its own memory per
+	 * invocation, either a read into thr or, if writable and we[pe], a write
+	 * of val.
 	 *
 	 * Specialized by storage implementation as the bind_storage pragma takes
-	 * literal options only. The static memory is unique to the instantiating
-	 * INIT class and is copy-initialized from INIT::data(), except for URAM,
-	 * which cannot be initialized on UltraScale+.
+	 * literal options only. A ROM must be initialized at the definition of
+	 * the kernel object, a URAM must not, as it cannot be initialized.
 	 */
-	template<mem_e  IMPL, bool  WR> struct stage_mem;
+	template<mem_e  IMPL, bool  WR, typename  T, unsigned  PE, unsigned  D> struct stage_mem;
 
-	template<> struct stage_mem<mem_e::AUTO, false> {
-		template<typename  INIT, unsigned  PE, unsigned  D, typename  T>
-		static void access(T (&thr)[PE], unsigned const (&addr)[PE], bool const (&)[PE], T const&) {
+	template<typename  T, unsigned  PE, unsigned  D>
+	struct stage_mem<mem_e::AUTO, false, T, PE, D> {
+		stage_rom<T, PE, D> const  mem;
+		void access(T (&thr)[PE], unsigned const (&addr)[PE], bool const (&)[PE], T const&) {
 #pragma HLS inline
-			static stage_rom<T, PE, D> const  mem = INIT::data();
 #pragma HLS array_partition variable=mem.data complete dim=1
 #pragma HLS bind_storage variable=mem.data type=rom_1p
 			read(thr, mem, addr);
 		}
 	};
-	template<> struct stage_mem<mem_e::LUTRAM, false> {
-		template<typename  INIT, unsigned  PE, unsigned  D, typename  T>
-		static void access(T (&thr)[PE], unsigned const (&addr)[PE], bool const (&)[PE], T const&) {
+	template<typename  T, unsigned  PE, unsigned  D>
+	struct stage_mem<mem_e::LUTRAM, false, T, PE, D> {
+		stage_rom<T, PE, D> const  mem;
+		void access(T (&thr)[PE], unsigned const (&addr)[PE], bool const (&)[PE], T const&) {
 #pragma HLS inline
-			static stage_rom<T, PE, D> const  mem = INIT::data();
 #pragma HLS array_partition variable=mem.data complete dim=1
 #pragma HLS bind_storage variable=mem.data type=rom_1p impl=lutram latency=1
 			read(thr, mem, addr);
 		}
 	};
-	template<> struct stage_mem<mem_e::BRAM, false> {
-		template<typename  INIT, unsigned  PE, unsigned  D, typename  T>
-		static void access(T (&thr)[PE], unsigned const (&addr)[PE], bool const (&)[PE], T const&) {
+	template<typename  T, unsigned  PE, unsigned  D>
+	struct stage_mem<mem_e::BRAM, false, T, PE, D> {
+		stage_rom<T, PE, D> const  mem;
+		void access(T (&thr)[PE], unsigned const (&addr)[PE], bool const (&)[PE], T const&) {
 #pragma HLS inline
-			static stage_rom<T, PE, D> const  mem = INIT::data();
 #pragma HLS array_partition variable=mem.data complete dim=1
 #pragma HLS bind_storage variable=mem.data type=rom_1p impl=bram latency=1
 			read(thr, mem, addr);
 		}
 	};
-	template<> struct stage_mem<mem_e::AUTO, true> {
-		template<typename  INIT, unsigned  PE, unsigned  D, typename  T>
-		static void access(T (&thr)[PE], unsigned const (&addr)[PE], bool const (&we)[PE], T const &val) {
+	template<typename  T, unsigned  PE, unsigned  D>
+	struct stage_mem<mem_e::AUTO, true, T, PE, D> {
+		stage_rom<T, PE, D>  mem;
+		void access(T (&thr)[PE], unsigned const (&addr)[PE], bool const (&we)[PE], T const &val) {
 #pragma HLS inline
-			static stage_rom<T, PE, D>  mem = INIT::data();
 #pragma HLS array_partition variable=mem.data complete dim=1
 #pragma HLS bind_storage variable=mem.data type=ram_1p
+#pragma HLS dependence variable=mem.data intra WAR false
+#pragma HLS dependence variable=mem.data inter WAR distance=1 true
 			detail::thresholding::access(thr, mem, addr, we, val);
 		}
 	};
-	template<> struct stage_mem<mem_e::LUTRAM, true> {
-		template<typename  INIT, unsigned  PE, unsigned  D, typename  T>
-		static void access(T (&thr)[PE], unsigned const (&addr)[PE], bool const (&we)[PE], T const &val) {
+	template<typename  T, unsigned  PE, unsigned  D>
+	struct stage_mem<mem_e::LUTRAM, true, T, PE, D> {
+		stage_rom<T, PE, D>  mem;
+		void access(T (&thr)[PE], unsigned const (&addr)[PE], bool const (&we)[PE], T const &val) {
 #pragma HLS inline
-			static stage_rom<T, PE, D>  mem = INIT::data();
 #pragma HLS array_partition variable=mem.data complete dim=1
 #pragma HLS bind_storage variable=mem.data type=ram_1p impl=lutram latency=1
+#pragma HLS dependence variable=mem.data intra WAR false
+#pragma HLS dependence variable=mem.data inter WAR distance=1 true
 			detail::thresholding::access(thr, mem, addr, we, val);
 		}
 	};
-	template<> struct stage_mem<mem_e::BRAM, true> {
-		template<typename  INIT, unsigned  PE, unsigned  D, typename  T>
-		static void access(T (&thr)[PE], unsigned const (&addr)[PE], bool const (&we)[PE], T const &val) {
+	template<typename  T, unsigned  PE, unsigned  D>
+	struct stage_mem<mem_e::BRAM, true, T, PE, D> {
+		stage_rom<T, PE, D>  mem;
+		void access(T (&thr)[PE], unsigned const (&addr)[PE], bool const (&we)[PE], T const &val) {
 #pragma HLS inline
-			static stage_rom<T, PE, D>  mem = INIT::data();
 #pragma HLS array_partition variable=mem.data complete dim=1
 #pragma HLS bind_storage variable=mem.data type=ram_1p impl=bram latency=1
+#pragma HLS dependence variable=mem.data intra WAR false
+#pragma HLS dependence variable=mem.data inter WAR distance=1 true
 			detail::thresholding::access(thr, mem, addr, we, val);
 		}
 	};
-	template<> struct stage_mem<mem_e::URAM, true> {
-		template<typename  INIT, unsigned  PE, unsigned  D, typename  T>
-		static void access(T (&thr)[PE], unsigned const (&addr)[PE], bool const (&we)[PE], T const &val) {
+	template<typename  T, unsigned  PE, unsigned  D>
+	struct stage_mem<mem_e::URAM, true, T, PE, D> {
+		stage_rom<T, PE, D>  mem;
+		void access(T (&thr)[PE], unsigned const (&addr)[PE], bool const (&we)[PE], T const &val) {
 #pragma HLS inline
-			static_assert(!INIT::HAS_DATA, "URAM cannot be initialized: use an INIT without data() or raise DEPTH_TRIGGER_URAM.");
-			static stage_rom<T, PE, D>  mem;
 #pragma HLS array_partition variable=mem.data complete dim=1
 #pragma HLS bind_storage variable=mem.data type=ram_1p impl=uram latency=1
+#pragma HLS dependence variable=mem.data intra WAR false
+#pragma HLS dependence variable=mem.data inter WAR distance=1 true
 			detail::thresholding::access(thr, mem, addr, we, val);
 		}
 	};
@@ -419,25 +404,28 @@ namespace thresholding {
 	};
 
 	/**
-	 * Search stage S of M resolving result bit M-1-S, recursing into the
-	 * subsequent stages. A configuration operation accesses the threshold n
-	 * in the stage S = M-1-ctz(n+1) at in-row index k = (n+1) >> (M-S),
-	 * i.e. where the low M-S bits of n match 0 1...1.
+	 * Search stages S, ..., M-1 as a member chain: the memory of stage S
+	 * resolving result bit M-1-S and the subsequent stages. A configuration
+	 * operation accesses the threshold n in the stage S = M-1-ctz(n+1) at
+	 * in-row index k = (n+1) >> (M-S), i.e. where the low M-S bits of n match
+	 * 0 1...1.
 	 */
 	template<
-		template<unsigned> class  INIT,
-		unsigned  N, unsigned  ROWS, unsigned  PE, bool  WR,
+		unsigned  N, unsigned  ROWS, unsigned  PE, typename  TT, bool  WR,
 		unsigned  DEPTH_TRIGGER_BRAM, unsigned  DEPTH_TRIGGER_URAM,
-		unsigned  S, bool = (S < clog2(N+1))
+		unsigned  S = 0, bool = (S < clog2(N+1))
 	>
-	struct stage {
+	struct stages {
 		static constexpr unsigned  M  = clog2(N+1);
 		static constexpr unsigned  SN = M-1-S;      // Result bit resolved here
 		static constexpr unsigned  D  = ROWS << S;  // Memory depth
 		static constexpr unsigned  K  = ((N >> SN) + 1) / 2;	// In-scope separators per channel: k < K
 
-		template<typename  CMP, typename  TT, typename  TC, typename  R>
-		static void run(R (&res)[PE], TC const (&x)[PE], op_t<TT> const &op, TT &q) {
+		stage_mem<select_mem(D, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM), WR, TT, PE, D>  mem;
+		stages<N, ROWS, PE, TT, WR, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM, S+1>  next;
+
+		template<typename  CMP, typename  TC, typename  R>
+		void run(R (&res)[PE], TC const (&x)[PE], op_t<TT> const &op, TT &q) {
 #pragma HLS inline
 			bool const  hit = op.cfg && op.ok && (((op.n+1) & ((2u << SN) - 1)) == (1u << SN));
 
@@ -456,7 +444,7 @@ namespace thresholding {
 
 			TT  thr[PE];
 #pragma HLS array_partition variable=thr complete
-			stage_mem<select_mem(D, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM), WR>::template access<stage_init<INIT<S>, TT, PE, D>, PE, D>(thr, addr, we, op.val);
+			mem.access(thr, addr, we, op.val);
 
 			for(unsigned  pe = 0; pe < PE; pe++) {
 #pragma HLS unroll
@@ -468,34 +456,30 @@ namespace thresholding {
 			// read (pipeline depth 11 rather than 7 for N=15, C=64, PE=4).
 			if(WR && hit)  q = thr[op.pe];
 
-			stage<INIT, N, ROWS, PE, WR, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM, S+1>::template run<CMP>(res, x, op, q);
+			next.template run<CMP>(res, x, op, q);
 		}
 	};
 	template<
-		template<unsigned> class  INIT,
-		unsigned  N, unsigned  ROWS, unsigned  PE, bool  WR,
+		unsigned  N, unsigned  ROWS, unsigned  PE, typename  TT, bool  WR,
 		unsigned  DEPTH_TRIGGER_BRAM, unsigned  DEPTH_TRIGGER_URAM,
 		unsigned  S
 	>
-	struct stage<INIT, N, ROWS, PE, WR, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM, S, false> {
-		template<typename  CMP, typename  TT, typename  TC, typename  R>
-		static void run(R (&)[PE], TC const (&)[PE], op_t<TT> const&, TT&) {
+	struct stages<N, ROWS, PE, TT, WR, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM, S, false> {
+		template<typename  CMP, typename  TC, typename  R>
+		void run(R (&)[PE], TC const (&)[PE], op_t<TT> const&, TT&) {
 #pragma HLS inline
 		}
 	};
 
 	/**
 	 * Search pipeline shared by the kernel variants: clamps the input,
-	 * passes the operation through all stages and returns the biased count.
+	 * passes the operation through the stage chain st and returns the biased
+	 * count.
 	 * A readback returns the addressed threshold through q, zero if out of
 	 * scope.
 	 */
-	template<
-		unsigned  N, unsigned  ROWS, typename  TT, template<unsigned> class  INIT, int  BIAS,
-		bool  WR, unsigned  DEPTH_TRIGGER_BRAM, unsigned  DEPTH_TRIGGER_URAM,
-		typename  TO, unsigned  PE, typename  TI
-	>
-	tensor<TO, PE> search(tensor<TI, PE> const &xi, op_t<TT> const &op, TT &q) {
+	template<unsigned  N, int  BIAS, typename  TO, typename  ST, typename  TT, unsigned  PE, typename  TI>
+	tensor<TO, PE> search(ST &st, tensor<TI, PE> const &xi, op_t<TT> const &op, TT &q) {
 #pragma HLS inline
 		static_assert(
 			!(is_float<TI>::value || is_float<TT>::value) || std::is_same<TI, TT>::value,
@@ -522,7 +506,7 @@ namespace thresholding {
 			res[pe] = op.cfg? op.n : 0;
 		}
 		q = TT(0);
-		stage<INIT, N, ROWS, PE, WR, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM, 0>::template run<CMP>(res, x, op, q);
+		st.template run<CMP>(res, x, op, q);
 
 		tensor<TO, PE>  y;
 		for(unsigned  pe = 0; pe < PE; pe++) {
@@ -578,16 +562,16 @@ namespace thresholding {
 	}
 
 	/**
-	 * Thresholding step of the writable kernel variants: performs the
-	 * configuration operation c if cfg_vld, otherwise thresholds x of set if
-	 * dat_vld.
+	 * Thresholding step of the writable kernel variants on the stage chain
+	 * st: performs the configuration operation c if cfg_vld, otherwise
+	 * thresholds x of set if dat_vld.
 	 */
 	template<
-		unsigned  N, unsigned  CF, unsigned  SETS, typename  TT, template<unsigned> class  INIT, int  BIAS,
-		unsigned  DEPTH_TRIGGER_BRAM, unsigned  DEPTH_TRIGGER_URAM,
-		typename  TO, unsigned  PE, typename  TI, unsigned  AW, int  WC
+		unsigned  N, unsigned  CF, unsigned  SETS, int  BIAS,
+		typename  TO, typename  ST, typename  TT, unsigned  PE, typename  TI, unsigned  AW, int  WC
 	>
 	void step(
+		ST &st,
 		bool const  cfg_vld, thresholding_cfg_t<TT, AW> const &c,
 		bool const  dat_vld, tensor<TI, PE> const &x, unsigned const  set,
 		ap_uint<WC> &cnl,
@@ -616,7 +600,7 @@ namespace thresholding {
 			op.val = c.val;
 		}
 		TT  q;
-		auto const  y = search<N, rows(CF, SETS), TT, INIT, BIAS, true, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM, TO>(x, op, q);
+		auto const  y = search<N, BIAS, TO>(st, x, op, q);
 
 		if(dat_vld) {
 			dst.write(y);
@@ -630,27 +614,26 @@ namespace thresholding {
 
 
 /**
- * Thresholding by binary search as a kernel object. The stage memories stay
- * owned by the INIT<S>-specific instantiations (see file description), so
- * that two objects must still use distinct INIT templates; the channel fold
- * is the state the reset clears (rst). The top resets it by FINN_RESET
- * (utils.hpp) before Vitis HLS 2025.2.
+ * Thresholding by binary search as a kernel object, an aggregate owning its
+ * stage memories (mem, see file description for their initialization) and
+ * the channel fold, which is the state the reset clears (rst). The top
+ * resets it by FINN_RESET (utils.hpp) before Vitis HLS 2025.2.
  *
  * execute() is the free-running kernel, overloaded by its streams:
- *   - Fixed thresholds in ROMs: per invocation, reads one input from src, if
- *     available, and writes its result to dst. The variant with a set
- *     selection stream sel additionally reads the index of the threshold set
- *     to apply to the input. DEPTH_TRIGGER_URAM must be zero, as URAM cannot
- *     be initialized.
- *   - Runtime-writable thresholds: per invocation, either performs one
- *     configuration operation from cfg if available, which takes precedence,
+ *   - Fixed thresholds in ROMs (WR = false): per invocation, reads one input
+ *     from src, if available, and writes its result to dst. The variant with
+ *     a set selection stream sel additionally reads the index of the
+ *     threshold set to apply to the input. DEPTH_TRIGGER_URAM must be zero,
+ *     as URAM cannot be initialized.
+ *   - Runtime-writable thresholds (WR = true): per invocation, either performs
+ *     one configuration operation from cfg if available, which takes precedence,
  *     or reads one input from src (and its set index from sel in the variant
  *     with set selection) and writes its result to dst. A readback writes the
  *     addressed threshold to rsp, zero if the address is out of scope
  *     (threshold index n >= N, PE, channel fold or set beyond their counts).
  *     Writes out of scope are ignored. A threshold write applies to all
- *     subsequent inputs. An INIT<S> without data() leaves the memories
- *     uninitialized (zero).
+ *     subsequent inputs. An object defined without initializer starts with
+ *     zero thresholds.
  * The output element type TO of dst is the caller's; out_elem_t is the
  * default, as O_BITS of the RTL.
  *
@@ -658,18 +641,18 @@ namespace thresholding {
  * @tparam C	number of channels
  * @tparam PE	parallel processing elements, must divide C
  * @tparam TT	threshold type, see file description for its relation to TI
- * @tparam INIT	per-stage memory contents, see file description
+ * @tparam WR	runtime-writable thresholds (RAMs) rather than ROMs
  * @tparam BIAS	output offset: [0, N] -> [BIAS, N+BIAS]
  * @tparam SETS	number of threshold sets, more than one requires sel
  * @tparam DEPTH_TRIGGER_BRAM	if non-zero, stage memories of this depth or more go into BRAM, smaller ones into LUTRAM
- * @tparam DEPTH_TRIGGER_URAM	writable variants only: if non-zero, stage memories of this depth or more go into URAM (priority), which requires uninitialized memories
+ * @tparam DEPTH_TRIGGER_URAM	writable variants only: if non-zero, stage memories of this depth or more go into URAM (priority), which requires an object without initializer
  */
 template<
 	unsigned  N,
 	unsigned  C,
 	unsigned  PE,
 	typename  TT,
-	template<unsigned> class  INIT,
+	bool      WR,
 	int       BIAS = 0,
 	unsigned  SETS = 1,
 	unsigned  DEPTH_TRIGGER_BRAM = 512,
@@ -680,6 +663,7 @@ class Thresholding {
 	static_assert(C%PE == 0, "PE must divide channel count.");
 	static_assert(SETS > 0, "Need at least one threshold set.");
 	static constexpr unsigned  CF = C/PE;
+	static_assert(WR || (DEPTH_TRIGGER_URAM == 0), "URAM cannot hold initialized ROM contents.");
 	static constexpr unsigned  WO = BIAS >= 0?
 		/* unsigned */ clog2(N+BIAS+1) :
 		/* signed */ 1+clog2(-BIAS >= int(N)+BIAS+1? -BIAS : int(N)+BIAS+1);
@@ -687,6 +671,11 @@ class Thresholding {
 public:
 	/** Default output element type: [BIAS, N+BIAS] (O_BITS of the RTL). */
 	using  out_elem_t = typename std::conditional<BIAS >= 0, ap_uint<WO>, ap_int<WO>>::type;
+
+	// Stage memories, first for aggregate initialization (file description)
+	detail::thresholding::stages<
+		N, detail::thresholding::rows(CF, SETS), PE, TT, WR, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM
+	>  mem;
 
 	// The state the reset clears, the initializers are the reset values
 	struct {
@@ -702,8 +691,7 @@ public:
 	) {
 #pragma HLS pipeline II=1 style=flp
 #pragma HLS reset variable=rst
-		static_assert(DEPTH_TRIGGER_URAM == 0, "URAM cannot hold initialized ROM contents.");
-		static_assert(detail::thresholding::has_data<INIT<0>>::value, "ROM thresholds need initial contents INIT<S>::data().");
+		static_assert(!WR, "Runtime-writable thresholds require the configuration streams.");
 
 		// Non-blocking input, so that a free-running caller may poll
 		if(!src.empty() && !sel.empty()) {
@@ -711,9 +699,7 @@ public:
 			detail::thresholding::op_t<TT>  op = {};
 			op.row = detail::thresholding::row<CF, SETS>(sel.read(), rst.cnl);
 			TT  q;
-			dst.write(detail::thresholding::search<
-				N, detail::thresholding::rows(CF, SETS), TT, INIT, BIAS, false, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM, TO
-			>(x, op, q));
+			dst.write(detail::thresholding::search<N, BIAS, TO>(mem, x, op, q));
 			rst.cnl = (rst.cnl == CF-1)? decltype(rst.cnl)(0) : decltype(rst.cnl)(rst.cnl+1);
 		}
 	}
@@ -727,8 +713,7 @@ public:
 #pragma HLS pipeline II=1 style=flp
 #pragma HLS reset variable=rst
 		static_assert(SETS == 1, "Multiple threshold sets require a set selection stream.");
-		static_assert(DEPTH_TRIGGER_URAM == 0, "URAM cannot hold initialized ROM contents.");
-		static_assert(detail::thresholding::has_data<INIT<0>>::value, "ROM thresholds need initial contents INIT<S>::data().");
+		static_assert(!WR, "Runtime-writable thresholds require the configuration streams.");
 
 		// Non-blocking input, so that a free-running caller may poll
 		tensor<TI, PE>  x;
@@ -736,7 +721,7 @@ public:
 			detail::thresholding::op_t<TT>  op = {};
 			op.row = rst.cnl;
 			TT  q;
-			dst.write(detail::thresholding::search<N, CF, TT, INIT, BIAS, false, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM, TO>(x, op, q));
+			dst.write(detail::thresholding::search<N, BIAS, TO>(mem, x, op, q));
 			rst.cnl = (rst.cnl == CF-1)? decltype(rst.cnl)(0) : decltype(rst.cnl)(rst.cnl+1);
 		}
 	}
@@ -752,6 +737,7 @@ public:
 	) {
 #pragma HLS pipeline II=1 style=flp
 #pragma HLS reset variable=rst
+		static_assert(WR, "The configuration streams require runtime-writable thresholds.");
 		// Configuration takes precedence over data
 		thresholding_cfg<N, C, PE, TT, SETS>  c;
 		tensor<TI, PE>  x;
@@ -762,9 +748,7 @@ public:
 			x = src.read();
 			set = sel.read();
 		}
-		detail::thresholding::step<N, CF, SETS, TT, INIT, BIAS, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM>(
-			cfg_vld, c, dat_vld, x, set, rst.cnl, dst, rsp
-		);
+		detail::thresholding::step<N, CF, SETS, BIAS>(mem, cfg_vld, c, dat_vld, x, set, rst.cnl, dst, rsp);
 	}
 
 	/** Runtime-writable thresholds of a single set. */
@@ -778,14 +762,13 @@ public:
 #pragma HLS pipeline II=1 style=flp
 #pragma HLS reset variable=rst
 		static_assert(SETS == 1, "Multiple threshold sets require a set selection stream.");
+		static_assert(WR, "The configuration streams require runtime-writable thresholds.");
 		// Configuration takes precedence over data
 		thresholding_cfg<N, C, PE, TT>  c;
 		tensor<TI, PE>  x;
 		bool const  cfg_vld = cfg.read_nb(c);
 		bool const  dat_vld = !cfg_vld && src.read_nb(x);
-		detail::thresholding::step<N, CF, 1, TT, INIT, BIAS, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM>(
-			cfg_vld, c, dat_vld, x, 0, rst.cnl, dst, rsp
-		);
+		detail::thresholding::step<N, CF, 1, BIAS>(mem, cfg_vld, c, dat_vld, x, 0, rst.cnl, dst, rsp);
 	}
 
 }; // Thresholding

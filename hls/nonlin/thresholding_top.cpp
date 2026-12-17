@@ -5,8 +5,7 @@
  * @author	Thomas B. Preußer <thomas.preusser@amd.com>
  ****************************************************************************/
 #include "thresholding_top.hpp"
-
-static finn::Thresholding<N, C, PE, TT, thresh_init, BIAS, SETS, DEPTH_TRIGGER_BRAM, DEPTH_TRIGGER_URAM>  thresh;
+#include "thresholding_init.h"	// the kernel object thresh
 
 void thresholding_top(
 	hls::stream<tensor<TI, PE>> &src,
