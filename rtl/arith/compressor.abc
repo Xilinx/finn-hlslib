@@ -1,0 +1,9 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	compressor: the compressor tree netlist builder interpreting a schedule.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+read_sv	compressor_pkg.sv compressor_counters.sv compressor.sv

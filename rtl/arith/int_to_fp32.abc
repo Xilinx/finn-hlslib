@@ -1,0 +1,9 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	int_to_fp32: combinational integer to float32 conversion.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+read_sv	int_to_fp32.sv

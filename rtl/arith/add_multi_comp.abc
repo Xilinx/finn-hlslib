@@ -1,0 +1,10 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	add_multi_comp: compressor-based multi-input adder (VHDL wrapper of compressor).
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	compressor schedule_core
+read_vhdl	add_multi_comp.vhdl

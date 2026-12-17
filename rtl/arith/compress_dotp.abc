@@ -1,0 +1,44 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	compress_dotp: fabric dot products on compressor trees, schedules from the cache.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#
+# The configurations are the cases of FINN's test_compress_dotp_tb
+# (tests/fpgadataflow/test_fpgadataflow_dotprod_fabric.py, TB_CASES), named
+# family-PE-SIMD-WW-AW-SW-SA-products (products 0 radix 2, 1 Booth, 2 XNOR) as
+# its test ids. ACCU_WIDTH, COMB_DEPTH, PRELOAD and DOTS are the values the test
+# computes (SF = 3; COMB_DEPTH = FABRIC_COMB_DEPTH; PRELOAD = SF*SIMD*correction
+# mod 2**ACCU_WIDTH from compressor_dotp). compress_dotp_cache.py writes the
+# schedule cache of the configuration's key into @gen@.
+#############################################################################
+
+import	compressor schedule_core
+read_sv	mul_comp_map.sv booth_comp_map.sv compress_dotp_core.sv
+read_vhdl	compress_dotp.vhdl
+
+generate	@python@ @src@/compress_dotp_cache.py
+setup_tb	compress_dotp_tb
+require_result
+
+config	7series-2-4-3-3-1-0-0	{FAMILY=0 PE=2 SIMD=4 WW=3 AW=3 SW=1 SA=0 ACCU_WIDTH=11 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=0 PRELOAD=1712 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	7series-2-4-3-3-1-1-0	{FAMILY=0 PE=2 SIMD=4 WW=3 AW=3 SW=1 SA=1 ACCU_WIDTH=11 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=0 PRELOAD=1712 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	7series-2-4-2-2-0-0-0	{FAMILY=0 PE=2 SIMD=4 WW=2 AW=2 SW=0 SA=0 ACCU_WIDTH=9 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=0 PRELOAD=0 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	7series-2-4-2-3-0-1-0	{FAMILY=0 PE=2 SIMD=4 WW=2 AW=3 SW=0 SA=1 ACCU_WIDTH=10 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=0 PRELOAD=880 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	7series-2-4-1-1-1-1-0	{FAMILY=0 PE=2 SIMD=4 WW=1 AW=1 SW=1 SA=1 ACCU_WIDTH=7 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=0 PRELOAD=0 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	ultrascale-2-4-3-3-1-0-0	{FAMILY=2 PE=2 SIMD=4 WW=3 AW=3 SW=1 SA=0 ACCU_WIDTH=11 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=0 PRELOAD=1712 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	ultrascale-2-4-3-3-1-1-0	{FAMILY=2 PE=2 SIMD=4 WW=3 AW=3 SW=1 SA=1 ACCU_WIDTH=11 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=0 PRELOAD=1712 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	ultrascale-2-4-2-2-0-0-0	{FAMILY=2 PE=2 SIMD=4 WW=2 AW=2 SW=0 SA=0 ACCU_WIDTH=9 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=0 PRELOAD=0 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	ultrascale-2-4-2-3-0-1-0	{FAMILY=2 PE=2 SIMD=4 WW=2 AW=3 SW=0 SA=1 ACCU_WIDTH=10 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=0 PRELOAD=880 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	ultrascale-2-4-1-1-1-1-0	{FAMILY=2 PE=2 SIMD=4 WW=1 AW=1 SW=1 SA=1 ACCU_WIDTH=7 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=0 PRELOAD=0 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	versal-2-4-3-3-1-0-0	{FAMILY=1 PE=2 SIMD=4 WW=3 AW=3 SW=1 SA=0 ACCU_WIDTH=11 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=0 PRELOAD=1712 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	versal-2-4-3-3-1-1-0	{FAMILY=1 PE=2 SIMD=4 WW=3 AW=3 SW=1 SA=1 ACCU_WIDTH=11 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=0 PRELOAD=1712 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	versal-2-4-2-2-0-0-0	{FAMILY=1 PE=2 SIMD=4 WW=2 AW=2 SW=0 SA=0 ACCU_WIDTH=9 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=0 PRELOAD=0 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	versal-2-4-2-3-0-1-0	{FAMILY=1 PE=2 SIMD=4 WW=2 AW=3 SW=0 SA=1 ACCU_WIDTH=10 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=0 PRELOAD=880 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	versal-2-4-1-1-1-1-0	{FAMILY=1 PE=2 SIMD=4 WW=1 AW=1 SW=1 SA=1 ACCU_WIDTH=7 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=0 PRELOAD=0 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	ultrascale-1-3-6-6-1-1-1	{FAMILY=2 PE=1 SIMD=3 WW=6 AW=6 SW=1 SA=1 ACCU_WIDTH=17 COMB_DEPTH=1 ACC_KIND=0 BOOTH=1 BIPOLAR=0 PRELOAD=94208 SF=3 DOTS=1366 CACHE="@gen@/dotp.idx"}
+config	versal-1-3-6-6-1-1-1	{FAMILY=1 PE=1 SIMD=3 WW=6 AW=6 SW=1 SA=1 ACCU_WIDTH=17 COMB_DEPTH=1 ACC_KIND=0 BOOTH=1 BIPOLAR=0 PRELOAD=94208 SF=3 DOTS=1366 CACHE="@gen@/dotp.idx"}
+config	7series-2-13-1-1-0-0-2	{FAMILY=0 PE=2 SIMD=13 WW=1 AW=1 SW=0 SA=0 ACCU_WIDTH=9 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=1 PRELOAD=0 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	ultrascale-2-13-1-1-0-0-2	{FAMILY=2 PE=2 SIMD=13 WW=1 AW=1 SW=0 SA=0 ACCU_WIDTH=9 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=1 PRELOAD=0 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}
+config	versal-2-13-1-1-0-0-2	{FAMILY=1 PE=2 SIMD=13 WW=1 AW=1 SW=0 SA=0 ACCU_WIDTH=9 COMB_DEPTH=1 ACC_KIND=0 BOOTH=0 BIPOLAR=1 PRELOAD=0 SF=3 DOTS=64 CACHE="@gen@/dotp.idx"}

@@ -1,0 +1,10 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	eltwise: two-input elementwise stream operation.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	binopf binopi int_to_fp32 @infra/fifo @shape/input_gen
+read_sv	eltwise.sv

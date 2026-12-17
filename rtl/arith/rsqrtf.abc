@@ -1,0 +1,11 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	rsqrtf: reverse square root on DSPFP32 slices; testbench rsqrtf_tb.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	@infra/fifo
+read_sv	rsqrtf.sv
+setup_tb	rsqrtf_tb

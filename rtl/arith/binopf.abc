@@ -1,0 +1,10 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	binopf: a OP (B_SCALE * b) on DSPFP32 or behavioral; testbench binopf_tb.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+read_sv	binopf.sv
+setup_tb	binopf_tb

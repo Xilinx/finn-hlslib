@@ -1,0 +1,9 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	schedule_core: elaboration-time compressor schedule producer (VHDL package).
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+read_vhdl	schedule_core.vhdl
