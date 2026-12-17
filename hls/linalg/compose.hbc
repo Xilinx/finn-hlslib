@@ -1,0 +1,16 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Composability: csim, synthesis with the II check and cosim of the tops
+#		of compose_top.hpp, two kernel instances with identical template arguments
+#		in one top, which must keep their states apart.
+#		The tops are free-running (ap_ctrl_none): cosim from 2025.2.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+set zu7 {-src compose_top.cpp -tb compose_tb.cpp -part xczu7ev-ffvc1156-2-e -clock 3.333 -ii 1 -cosim_from 2025.2}
+run_test compose -config dotp -top dotp_class_top -cflags {-DCOMPOSE_TOP=dotp_class_top -DCOMPOSE_DOTP} {*}$zu7
+run_test compose -config input_gen -top input_gen_class_top -cflags -DCOMPOSE_TOP=input_gen_class_top {*}$zu7
+exit

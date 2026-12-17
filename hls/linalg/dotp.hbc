@@ -1,0 +1,31 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+# @brief	dotp() and dotp_dw(): csim of all configurations of dotp_top.hpp with
+#		the first configuration, synthesis with the II check and cosim of each:
+#		dense and depthwise, streamed and embedded, PE/SIMD/SF/NF 1 and > 1, XNOR
+#		popcount, bipolar x int, LUT and DSP MACs, single-beat dot products.
+#		The tops are free-running (ap_ctrl_none): cosim from 2025.2.
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+set zu7 {-part xczu7ev-ffvc1156-2-e -clock 3.333 -ii 1 -cosim_from 2025.2}
+run_test dotp -config c0  -cflags -DDOTP_CFG=0  {*}$zu7
+run_test dotp -config c2  -cflags -DDOTP_CFG=2  {*}$zu7 -stages {csynth cosim}
+run_test dotp -config c3  -cflags -DDOTP_CFG=3  {*}$zu7 -stages {csynth cosim}
+run_test dotp -config c5  -cflags -DDOTP_CFG=5  {*}$zu7 -stages {csynth cosim}
+run_test dotp -config c8  -cflags -DDOTP_CFG=8  {*}$zu7 -stages {csynth cosim}
+run_test dotp -config c9  -cflags -DDOTP_CFG=9  {*}$zu7 -stages {csynth cosim}
+run_test dotp -config c10 -cflags -DDOTP_CFG=10 {*}$zu7 -stages {csynth cosim}
+run_test dotp -config c11 -cflags -DDOTP_CFG=11 {*}$zu7 -stages {csynth cosim}
+run_test dotp -config c12 -cflags -DDOTP_CFG=12 {*}$zu7 -stages {csynth cosim}
+run_test dotp -config c13 -cflags -DDOTP_CFG=13 {*}$zu7 -stages {csynth cosim}
+run_test dotp -config c14 -cflags -DDOTP_CFG=14 {*}$zu7 -stages {csynth cosim}
+run_test dotp -config c15 -cflags -DDOTP_CFG=15 {*}$zu7 -stages {csynth cosim}
+run_test dotp -config c16 -cflags -DDOTP_CFG=16 {*}$zu7 -stages {csynth cosim}
+run_test dotp -config c23 -cflags -DDOTP_CFG=23 {*}$zu7 -stages {csynth cosim}
+run_test dotp -config c24 -cflags -DDOTP_CFG=24 {*}$zu7 -stages {csynth cosim}
+run_test dotp -config c25 -cflags -DDOTP_CFG=25 {*}$zu7 -stages {csynth cosim}
+exit
