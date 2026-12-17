@@ -1,0 +1,16 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dotprod: the DotProd layer, crop -> pad -> input_gen | window |
+#		colbuf_window -> dotp_axi -> input_gen -> crop.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#
+# The sources of FINN's DotProd_rtl (around its generated top and core,
+# dotprod_template.v and dotprod_core_template.sv, which stay in FINN). No
+# testbench of its own: FINN's DotProd_rtl tests run the composition.
+#############################################################################
+
+import	dotp_axi
+import	@shape/input_gen @shape/window @shape/colbuf_window @shape/pad @shape/crop
+read_sv	dotprod.sv

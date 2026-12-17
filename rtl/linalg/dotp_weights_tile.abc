@@ -1,0 +1,10 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dotp_weights_tile: weight tile buffer for tiled dot products (TH > 1).
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	@infra/skid
+read_sv	dotp_weights_tile.sv

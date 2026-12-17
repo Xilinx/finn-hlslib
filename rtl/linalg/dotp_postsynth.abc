@@ -1,0 +1,24 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dotp_postsynth: netlist simulation of a dense dotp_axi.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#
+# FINN's test_fpgadataflow_dotp_postsynth: dotp_axi synthesized out of context
+# with the -top generics, its functional netlist simulated by dotp_postsynth_tb
+# (its default generics, which must match). Run as
+#   ./run_tests.sh postsim linalg/dotp_postsynth
+#  - dsp58: 6-bit signed activations x 4-bit narrow weights on Versal take the
+#    INT8 mode (dotp_8sx9_dsp58, chain segments of 3);
+#  - dsp48e2: the same layer on UltraScale+ takes the lane-sliced core dotp.
+#############################################################################
+
+import	dotp_axi
+
+setup_netlist_tb	dotp_postsynth_tb
+setup_top	dotp_axi
+require_result
+
+config	dsp58	{PE=2 SIMD=8 AW=6 WW=4 ACCU=18} -top {VERSION=3 ACTIVATION_BROADCASTING=1 PE=2 SIMD=8 SEGMENTLEN=3 ACTIVATION_WIDTH=6 WEIGHT_WIDTH=4 ACCU_WIDTH=18 NARROW_WEIGHTS=1 SIGNED_ACTIVATIONS=1 TH=1 FORCE_BEHAVIORAL=0} -part xcvc1902-vsva2197-2MP-e-S
+config	dsp48e2	{PE=2 SIMD=8 AW=6 WW=4 ACCU=18} -top {VERSION=2 ACTIVATION_BROADCASTING=1 PE=2 SIMD=8 SEGMENTLEN=0 ACTIVATION_WIDTH=6 WEIGHT_WIDTH=4 ACCU_WIDTH=18 NARROW_WEIGHTS=1 SIGNED_ACTIVATIONS=1 TH=1 FORCE_BEHAVIORAL=0} -part xczu7ev-ffvc1156-2-e

@@ -1,0 +1,15 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dotp: lane-sliced dot-product core on DSP48E1, DSP48E2 or DSP58 slices.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#
+# dotp_tb: test_fpgadataflow_dotp_rtl[dotp_tb].
+#############################################################################
+
+import	dotp_add_multi
+read_sv	dotp.sv
+
+setup_tb	dotp_tb
+require_result

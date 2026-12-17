@@ -1,0 +1,18 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dotp_weights: the weight servers feeding dotp_axi (dotp_weights_tb).
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#
+# Integration test, FINN-driven: FINN's test_fpgadataflow_dotp_weights writes
+# the server contents (w.dat, init.dat, dyn.dat, ddr.dat) with
+# finn.util.weight_layout and the server wrapper server.v from FINN's
+# templates, and runs dotp_weights_tb on these sources, server.v and the
+# testbench (generics from the layout). Without those files the testbench does
+# not elaborate, hence no setup_tb here.
+#############################################################################
+
+import	dotp_axi
+import	@infra/memstream_axi @infra/dynamic_load @infra/fetch_weights
+import	@shape/vpc @shape/dwc_axi

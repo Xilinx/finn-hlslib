@@ -1,0 +1,14 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dotp_8sx9_dsp58: dot-product core on the INT8 mode of DSP58 slices.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#
+# dotp_8sx9_dsp58_tb: test_fpgadataflow_dotp_rtl[dotp_8sx9_dsp58_tb].
+#############################################################################
+
+read_sv	dotp_8sx9_dsp58.sv
+
+setup_tb	dotp_8sx9_dsp58_tb
+require_result

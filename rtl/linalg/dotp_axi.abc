@@ -1,0 +1,16 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dotp_axi: AXI-Stream wrapper of the dot-product cores.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#
+# dotp_axi_tb: test_fpgadataflow_dotp_rtl[dotp_axi_tb]. The netlist simulation
+# of a synthesized dotp_axi is dotp_postsynth.abc.
+#############################################################################
+
+import	dotp dotp_8sx9_dsp58 dotp_weights_tile @arith/compress_dotp
+read_sv	dotp_axi.sv
+
+setup_tb	dotp_axi_tb
+require_result

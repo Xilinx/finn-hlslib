@@ -1,0 +1,32 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dotp_add_multi: pipelined multi-input adder of the dot-product cores.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#
+# The configurations are the cases of FINN's dotp_add_multi_tb runs:
+#  - tree: the binary adder trees, test_fpgadataflow_dotp_rtl[dotp_add_multi_tb];
+#  - <family>-<behavioral>: the compressor trees (COMPRESSOR) of FAMILY 0
+#    7-series, 1 Versal, 2 UltraScale, as synthesized (0) or as their behavioral
+#    sum (1, FORCE_BEHAVIORAL), the ids of
+#    test_fpgadataflow_dotprod_compressor.py::test_dotp_add_multi_tb_compressor.
+#    FINN's test computes the schedules at elaboration (CACHE ""); here
+#    dotp_add_multi_cache.py writes them into the cache CACHE names, as FINN's
+#    flow does for a layer (compressor_sched.write_cache).
+#############################################################################
+
+import	@arith/add_multi_comp
+read_sv	dotp_pkg.sv dotp_add_multi.sv
+
+generate	@python@ @src@/dotp_add_multi_cache.py
+setup_tb	dotp_add_multi_tb
+require_result
+
+config	tree	{}
+config	7series-0	{COMPRESSOR=1 FAMILY=0 FORCE_BEHAVIORAL=0 CACHE="@gen@/add_multi.idx"}
+config	7series-1	{COMPRESSOR=1 FAMILY=0 FORCE_BEHAVIORAL=1}
+config	versal-0	{COMPRESSOR=1 FAMILY=1 FORCE_BEHAVIORAL=0 CACHE="@gen@/add_multi.idx"}
+config	versal-1	{COMPRESSOR=1 FAMILY=1 FORCE_BEHAVIORAL=1}
+config	ultrascale-0	{COMPRESSOR=1 FAMILY=2 FORCE_BEHAVIORAL=0 CACHE="@gen@/add_multi.idx"}
+config	ultrascale-1	{COMPRESSOR=1 FAMILY=2 FORCE_BEHAVIORAL=1}
