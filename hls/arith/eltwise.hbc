@@ -1,0 +1,12 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Element-wise operations: csim, synthesis and cosim of Testbench_Eltwise.
+# @author	Yaman Umuroglu <yamanu@amd.com>
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+run_test eltwise -top Testbench_Eltwise
+exit
