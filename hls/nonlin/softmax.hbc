@@ -1,0 +1,11 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Softmax: csim, synthesis and cosim of Testbench_softmax.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+run_test softmax -top Testbench_softmax
+exit

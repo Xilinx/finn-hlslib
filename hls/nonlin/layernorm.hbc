@@ -1,0 +1,12 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	LayerNorm: csim, synthesis and cosim of layernorm_top (Versal, 500 MHz).
+# @author	Leah Sieder <leah-louisa.sieder@amd.com>
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+run_test layernorm -part xcv80-lsva4737-2MHP-e-s -clock 2
+exit

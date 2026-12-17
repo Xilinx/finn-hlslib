@@ -1,0 +1,13 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Giulio Gambardella <giuliog@xilinx.com>
+# @author	Tobias Alonso <tobiasa@xilinx.com>
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+# @brief	Pooling over input_gen<> windows: csim, synthesis and cosim of pool_top.
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+run_test pool
+exit
