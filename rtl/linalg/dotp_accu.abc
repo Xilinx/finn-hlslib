@@ -1,0 +1,12 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	dotp_accu: exact lane sums at the operands' range limits.
+# @author	Thomas Keller <github@tafk.dev>
+#############################################################################
+
+import	dotp dotp_8sx9_dsp58
+
+setup_tb	dotp_accu_tb
+require_result
