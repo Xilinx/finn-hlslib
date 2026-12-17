@@ -1,0 +1,12 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	thresholding_axi: thresholding with AXI-lite configuration; testbench
+#	thresholding_axi_tb.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	thresholding @infra/axilite
+read_sv	thresholding_axi.sv
+setup_tb	thresholding_axi_tb

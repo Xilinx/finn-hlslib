@@ -1,0 +1,11 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	requant: integer requantization by clip(round(x*scale+bias)); testbench requant_tb.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+read_sv	requant.sv
+setup_tb	requant_tb
+setup_top	requant_top

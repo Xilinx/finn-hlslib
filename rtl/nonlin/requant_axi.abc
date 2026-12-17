@@ -1,0 +1,11 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	requant_axi: AXI-Stream requant with output queue; testbench requant_axi_tb.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	requant @infra/fifo
+read_sv	requant_axi.sv
+setup_tb	requant_axi_tb

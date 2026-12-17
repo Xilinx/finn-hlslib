@@ -1,0 +1,14 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	pwpolyf: FP32 piecewise polynomial activation; testbench pwpolyf_tb.
+#	pwpolyf.sv imports pwpolyf_pkg, which FINN generates per node; the test
+#	generates it for FINN's default node attributes (K=3, degree=2).
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	@infra/fifo pwpolyf_dspfp32
+generate	@python@ @src@/pwpolyf_pkg.py -K 3 --degree 2 -o pwpolyf_pkg.sv
+read_sv	pwpolyf.sv
+setup_tb	pwpolyf_tb

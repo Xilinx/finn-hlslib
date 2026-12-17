@@ -1,0 +1,10 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	requant_axi_decoupled: AXI-Stream requant_decoupled with output queue.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	requant_decoupled @infra/fifo
+read_sv	requant_axi_decoupled.sv

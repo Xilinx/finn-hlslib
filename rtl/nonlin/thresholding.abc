@@ -1,0 +1,11 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	thresholding: pipelined thresholding by binary search; testbench thresholding_tb.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+read_sv	thresholding_pkg.sv thresholding.sv
+read_xdc	impl thresholding.xdc
+setup_tb	thresholding_tb

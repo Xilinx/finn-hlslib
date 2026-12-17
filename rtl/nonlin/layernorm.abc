@@ -1,0 +1,11 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	layernorm: streaming LayerNorm across N fp32 inputs; testbench layernorm_tb.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	@infra/fifo @arith/binopf @arith/accuf @arith/rsqrtf
+read_sv	layernorm.sv
+setup_tb	layernorm_tb

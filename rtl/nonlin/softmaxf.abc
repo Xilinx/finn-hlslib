@@ -1,0 +1,10 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	softmaxf: streaming FP32 softmax across N inputs.
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+
+import	@infra/fifo @arith/binopf pwpolyf_dspfp32
+read_sv	softmaxf_pkg.sv softmaxf.sv
