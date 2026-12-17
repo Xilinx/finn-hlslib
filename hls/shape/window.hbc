@@ -1,0 +1,23 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+# @brief	window(): csim of all configurations of window_top.hpp with the first
+#		configuration, synthesis and cosim of each: both selections and all row
+#		buffer storages over lanes, sub-beats, replay, stride, dilation and CF > 1.
+#		Free-running (ap_ctrl_none): cosim from 2025.2.
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+set zu7 {-part xczu7ev-ffvc1156-2-e -clock 3.333 -cosim_from 2025.2}
+run_test window -config c15 -cflags -DWINDOW_CFG=15 {*}$zu7
+run_test window -config c15_mux -cflags {-DWINDOW_CFG=15 -DWINDOW_SELECT=MUX} {*}$zu7 -stages {csynth cosim}
+run_test window -config c5 -cflags -DWINDOW_CFG=5 {*}$zu7 -stages {csynth cosim}
+run_test window -config c3 -cflags -DWINDOW_CFG=3 {*}$zu7 -stages {csynth cosim}
+run_test window -config c6 -cflags -DWINDOW_CFG=6 {*}$zu7 -stages {csynth cosim}
+run_test window -config c16 -cflags -DWINDOW_CFG=16 {*}$zu7 -stages {csynth cosim}
+run_test window -config c12 -cflags -DWINDOW_CFG=12 {*}$zu7 -stages {csynth cosim}
+run_test window -config c17_mux_block -cflags {-DWINDOW_CFG=17 -DWINDOW_SELECT=MUX -DWINDOW_RAM_STYLE=BLOCK} {*}$zu7 -stages {csynth cosim}
+run_test window -config c18_block -cflags {-DWINDOW_CFG=18 -DWINDOW_RAM_STYLE=BLOCK} {*}$zu7 -stages {csynth cosim}
+exit

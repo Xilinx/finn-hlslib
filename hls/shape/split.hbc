@@ -1,0 +1,12 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Split: csim, synthesis and cosim of split_top.
+# @author	Michal Danilowicz <danilowi@agh.edu.pl>
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+run_test split
+exit

@@ -1,0 +1,276 @@
+/******************************************************************************
+ *  Copyright (c) 2019-2022, Xilinx, Inc.
+ *  Copyright (C) 2022-2024, Advanced Micro Devices, Inc.
+ *  SPDX-License-Identifier: MIT
+ *
+ ******************************************************************************/
+
+/******************************************************************************
+ * @author	Giulio Gambardella <giuliog@xilinx.com>
+ * @author	Thomas B. Preußer <thomas.preusser@amd.com>
+ * @brief	Nearest-neighbor upsampling for arbitrary dimensionality.
+ ******************************************************************************/
+
+#ifndef UPSAMPLE_HPP
+#define UPSAMPLE_HPP
+
+#include <type_traits>
+#include "utils.hpp"
+
+
+// Namespace to encapsulate auxiliary data structures.
+namespace finn {
+namespace detail {
+namespace upsample {
+
+	//-----------------------------------------------------------------------
+	// Portfolio of Possible Steppers in Recursive Dimension Unfolding
+
+	// Common base of the steppers, statically dispatched: every stepper
+	// provides rep(), whether it will replay, and step(), whether the
+	// dimension is completed. No virtual functions: Vitis HLS rejects them
+	// in a class member (HLS 214-400), as in a kernel object.
+	template<size_t  X>
+	class Stepper {
+	protected:
+		ModCounter<X>  cnt;
+
+	public:
+		// Return: dimension completed
+		bool step() {
+#pragma HLS inline
+			return  cnt.tick();
+		}
+	};
+
+	// Unchanged Dimension: X == Y
+	template<size_t  X>
+	class StepperCopy : public Stepper<X> {
+	public:
+		bool rep() {
+#pragma HLS inline
+			return  false;
+		}
+	};
+
+	// Broadcast Dimension: 1 == Y < X
+	template<size_t  X>
+	class StepperBroadcast : public Stepper<X> {
+	public:
+		bool rep() {
+#pragma HLS inline
+			return !this->cnt.last();
+		}
+	};
+
+	// General Upsampled Dimension: 1 < Y < X
+	// --------------------------------------
+	// Upsampling is modelled after the Bresenham algorithm for drawing the
+	// diagonal in a rectangle of width X and height Y onto a pixelated output
+	// device. Placing the origin of cartesian coordinates into its lower left
+	// corner, the perfect line runs from (0,0) to (X,Y). Pixels of width and
+	// height 1 are drawn consecutively stepping along the x-axis, each
+	// directly above the integer part of the ideal y-coordinate of its
+	// horizontal midpoint. The Bresenham implementation tracks the fractional
+	// part of the y-coordinate explicitly as an approximation error and
+	// otherwise only identifies when to step its integer part up.
+	// The initial fractional error at the first pixel's midpoint of x=1/2 is:
+	//
+	//	e_0 = 1/2 * Y/X
+	//
+	// Stepping from one pixel to its immediate successor with an unchanged
+	// y-coordinate produces a tentative error of:
+	//
+	//	ê_{i+1} = e_i + Y/X
+	//
+	// If ê_{i+1} ≥ 1, the integer part of the y-coordinate is incremented.
+	// The actual next error is corrected to be:
+	//
+	//	e_{i+1} = ê_{i+1} - (ê_{i+1} ≥ 1? 1 : 0)
+	//
+	// For an simpler compute, substitute E_0 = (X * e_0) - X + Y:
+	//
+	//	E_0     = (3Y - 2X)/2
+	//	Ê_{i+1} = E_i + Y
+	//	E_{i+1} = Ê_{i+1} - (Ê_{i+1} ≥ Y? X : 0)
+	//
+	// Substituting the tentative error directly into the last equation yields:
+	//
+	//	E_{i+1} = E_i + Y - (E_i ≥ 0? X : 0)
+	//
+	// Finally, note that the potential fractional part of 1/2 in E_0 can be
+	// ignored and truncated as the algorithmic progression of the error does
+	// not depend on it. Also, common factors between X and Y can be eliminated
+	// as they produce the same sequence of decisions only with a scaled
+	// representation of the error.
+	template<size_t  Y, size_t  X>
+	class StepperBresenham : public Stepper<X> {
+		static_assert(Y < X, "Nothing to upsample.");
+
+		// Eliminate common factors
+		static constexpr size_t  GCD = gcd(Y, X);
+		static constexpr size_t  YY = Y / GCD;
+		static constexpr size_t  XX = X / GCD;
+
+		// Approximation error in range [YY-XX, YY)
+		using err_t = ap_int<1+clog2(std::max(XX-YY, YY))>;
+		static constexpr int  E0 = int(3*YY - 2*XX) >> 1;
+
+	private:
+		err_t  err = E0;
+
+	public:
+		bool rep() {
+#pragma HLS inline
+			return  err < 0;
+		}
+
+		bool step() {
+#pragma HLS inline
+			err += err < 0? YY : YY-XX;
+			return  Stepper<X>::step();
+		}
+	};
+
+	//-----------------------------------------------------------------------
+	// Result of a tick of the loop nest
+	// propagated and manipulated from the innermost to the outermost loop.
+	struct tickres_t {
+		using  inc_t = typename std::make_signed<size_t>::type;
+
+		bool   tick;	// inner loop nest completed
+		inc_t  inc; 	// read pointer increment
+		bool   free;	// have free pointer follow read pointer
+	};
+
+	// A nesting level provides tick(), statically dispatched.
+	// Empty template prototype of nesting level
+	template<size_t...  V>
+	class Nest {};
+
+	// Termination level of recursive unfolding of dimensions
+	template<>
+	class Nest<> {
+	public:
+		static constexpr size_t  volume   = 1;
+		static constexpr size_t  buf_size = 1;
+	public:
+		tickres_t tick() {
+#pragma HLS inline
+			return  { true, 1, true };
+		}
+	};
+
+	// Recursive unfolding of one dimension level
+	template<size_t  Y, size_t  X, size_t...  V>
+	class Nest<Y, X, V...> {
+		// Select the input index stepper for this level
+		using  step_t =
+			typename std::conditional<Y == X, StepperCopy<X>,
+			typename std::conditional<Y == 1, StepperBroadcast<X>, StepperBresenham<Y, X>>::type>::type;
+		// Unfolding of remaining enclosed loop nest
+		using  inner_t = Nest<V...>;
+
+	public:
+		// Represented Data Volume
+		static constexpr size_t  volume = Y * inner_t::volume;
+		// Needed Buffer Size
+		static constexpr size_t  buf_size = Y == X? inner_t::buf_size : volume;
+
+	private:
+		step_t  step;
+		inner_t  inner;
+
+	public:
+		tickres_t tick() {
+#pragma HLS inline
+			bool const  rep = step.rep();
+			tickres_t   res = inner.tick();
+			if(res.tick) {
+				res.tick = step.step();
+				if(rep)  res.inc = 1 - inner_t::volume;
+			}
+			if(rep)  res.free = false;
+			return  res;
+		}
+	};
+
+} // namespace upsample
+} // namespace detail
+} // namespace finn
+
+//===========================================================================
+// Designated External Function Interface (incl. buffer management)
+
+/**
+ * Nearest-neighbor upsampling of a hypercubical feature map of an arbitrary
+ * dimensionality. From slowest- to fastest-changing dimension, each one is
+ * specified as a pair comprising first its input and second its output size.
+ * The output size of a dimension may not be smaller than its corresponding
+ * input size.
+ * The upsampling is generally performed using the Bresenham algorithm. The
+ * extreme degenerated cases of upsampling a dimension by X:X or 1:X are
+ * subjected to specialized optimizations.
+ *
+ * As a kernel object: the buffer is a member without a reset (only words
+ * behind the write pointer are read); the loop nest and the pointers are
+ * the state the reset clears (rst). The top resets it by FINN_RESET
+ * (utils.hpp) before Vitis HLS 2025.2.
+ */
+namespace finn {
+
+template<
+	typename  T,	// stream data type
+	size_t... V	// (Input Dim, Output Dim)*
+>
+class UpsampleNN {
+	static constexpr size_t  WP_DELAY = 4;
+	using  MyNest = detail::upsample::Nest<V...>;
+	static constexpr size_t  ADDR_BITS = clog2(MyNest::buf_size);
+	static constexpr size_t  BUF_SIZE  = 1 << ADDR_BITS;
+	using  idx_t = ap_uint<ADDR_BITS>;
+	using  ptr_t = ap_int<1 + ADDR_BITS>;
+
+	T  buf[BUF_SIZE];	// no reset: only words behind wp are read
+
+public:
+	// The state the reset clears, the initializers are the reset values
+	struct {
+		MyNest  nest;
+		ptr_t  wp[WP_DELAY] = { 0, };	// write pointer: delay for rp comparison
+		ptr_t  rp = 0;	// read pointer: bounded by wp
+		ptr_t  fp = 0;	// free pointer: bounds wp for next buffer generation
+	}  rst;
+
+	void execute(hls::stream<T> &src, hls::stream<T> &dst) {
+#pragma HLS pipeline II=1 style=frp
+#pragma HLS reset variable=rst
+#pragma HLS dependence variable=buf inter false
+#pragma HLS dependence variable=buf intra false
+#pragma HLS array_partition variable=rst.wp complete
+
+		// Update delay pipeline for wp
+		for(unsigned  i = WP_DELAY-1; i > 0; i--)  rst.wp[i] = rst.wp[i-1];
+
+		// Read into buffer memory if capacity is available
+		if(/* wp <= fp' */ ptr_t(rst.wp[0]-rst.fp) >= 0) {
+			T  x;
+			if(src.read_nb(x))  buf[idx_t(rst.wp[0]++)] = x;
+		}
+
+		// Emit output if ready
+		if(/* rp < wp */ ptr_t(rst.rp-rst.wp[WP_DELAY-1]) < 0) {
+			dst.write(buf[idx_t(rst.rp)]);
+
+			auto const  res = rst.nest.tick();
+			rst.rp += res.inc;
+			if(res.free)  rst.fp = rst.rp;
+		}
+
+	} // execute()
+
+}; // UpsampleNN
+
+} // namespace finn
+
+#endif

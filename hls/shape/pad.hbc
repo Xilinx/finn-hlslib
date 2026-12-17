@@ -1,0 +1,22 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+# @author	Alexander Klassen <klassen9@gmx.de>
+# @brief	pad<>: csim, synthesis and cosim of all configurations (PAD_CFG, see
+#		pad_top.hpp) with both handshake semantics (PAD_EAGER).
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+run_test pad -config c0_eager1 -cflags {-DPAD_CFG=0 -DPAD_EAGER=1}
+run_test pad -config c0_eager0 -cflags {-DPAD_CFG=0 -DPAD_EAGER=0}
+run_test pad -config c1_eager1 -cflags {-DPAD_CFG=1 -DPAD_EAGER=1}
+run_test pad -config c1_eager0 -cflags {-DPAD_CFG=1 -DPAD_EAGER=0}
+run_test pad -config c2_eager1 -cflags {-DPAD_CFG=2 -DPAD_EAGER=1}
+run_test pad -config c2_eager0 -cflags {-DPAD_CFG=2 -DPAD_EAGER=0}
+run_test pad -config c3_eager1 -cflags {-DPAD_CFG=3 -DPAD_EAGER=1}
+run_test pad -config c3_eager0 -cflags {-DPAD_CFG=3 -DPAD_EAGER=0}
+run_test pad -config c4_eager1 -cflags {-DPAD_CFG=4 -DPAD_EAGER=1}
+run_test pad -config c4_eager0 -cflags {-DPAD_CFG=4 -DPAD_EAGER=0}
+exit

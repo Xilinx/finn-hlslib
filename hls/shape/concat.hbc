@@ -1,0 +1,12 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @brief	Concat: csim, synthesis and cosim (all signals traced) of Testbench_concat.
+# @author	Michal Danilowicz <danilowi@agh.edu.pl>
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+run_test concat -top Testbench_concat -cosim_args {-trace_level all}
+exit

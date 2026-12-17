@@ -1,0 +1,12 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Giulio Gambardella <giuliog@xilinx.com>
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+# @brief	Data-width conversion: csim, synthesis and cosim of Testbench_dwc.
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+run_test dwc -top Testbench_dwc
+exit

@@ -1,0 +1,14 @@
+#############################################################################
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# @author	Thomas B. Preußer <thomas.preusser@amd.com>
+# @brief	input_gen<>: csim of all checks with the first configuration, synthesis
+#		with the II check and cosim of each top.
+#		Free-running (ap_ctrl_none): cosim from 2025.2.
+#############################################################################
+set hbc_caller_dir [file normalize [file dirname [info script]]]
+source [file join $hbc_caller_dir ../hbc.tcl]
+run_test input_gen -config gather -top input_gen_top -ii 1 -cosim_from 2025.2
+run_test input_gen -config scatter -top input_gen_scatter_top -ii 1 -stages {csynth cosim} -cosim_from 2025.2
+exit
