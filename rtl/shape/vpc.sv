@@ -136,6 +136,7 @@ module vpc #(
 
 			logic [W0-1:0]  Side = 'x;
 			logic  SVld = 0;
+			logic  SLst = 'x;	// Side holds the last element of its vector
 
 			uwire  bypass = !SVld || otrn;
 			uwire  shift  = Cnt[$left(Cnt)] && bypass;
@@ -146,12 +147,14 @@ module vpc #(
 					Cnt  <= 0;
 					Side <= 'x;
 					SVld <= 0;
+					SLst <= 'x;
 				end
 				else begin
 					// Shift: Buf[0] → Side
 					if(shift) begin
 						Side <= Buf[0];
 						SVld <= 1;
+						SLst <= &Cnt;
 						if(N0 > 1)  Buf <= { Buf[1 +: N0-1], W0'('x) };
 					end
 					else if(otrn)  SVld <= 0;
@@ -162,6 +165,7 @@ module vpc #(
 							// Element 0 bypasses to Side.
 							Side <= idat[0 +: GCD];
 							SVld <= 1;
+							SLst <= N0 == 1;
 							for(int unsigned  i = 1; i < N0; i++)
 								Buf[i-1] <= idat[i*GCD +: GCD];
 						end
@@ -177,7 +181,7 @@ module vpc #(
 			assign	irdy = !Cnt[$left(Cnt)];
 			assign	ovld = SVld;
 			assign	odat_raw[0] = Side;
-			assign	olast_beat = !Cnt[$left(Cnt)];
+			assign	olast_beat = SLst;
 
 		end : genFull
 

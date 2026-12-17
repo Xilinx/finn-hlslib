@@ -21,7 +21,7 @@ module vpc_tb;
 	} cfg_t;
 	localparam int unsigned  ROUNDS = 61;
 
-	localparam int unsigned  TEST_COUNT = 35;
+	localparam int unsigned  TEST_COUNT = 36;
 	localparam cfg_t  TESTS[TEST_COUNT] = '{
 		//      W    N   PI   PO  PAD  RELAX  THROTTLED
 		// genWire: PI0 == PO0 == 1
@@ -75,7 +75,8 @@ module vpc_tb;
 		'{      8,   5,   2,   2,  1,  0,  1 },	// wire-through, GCD=2
 		'{      8,  11,   2,   4,  1,  0,  1 },	// deserialization, GCD=2
 		'{      7,  11,   6,   2,  1,  0,  1 },	// serialization, GCD=2
-		'{      8,  23,   4,   6,  1,  0,  1 }	// generic, GCD=2
+		'{      8,  23,   4,   6,  1,  0,  1 },	// generic, GCD=2
+		'{      6,   3,   6,   2,  1,  0,  1 }	// full-rate serializer, padded tail
 	};
 
 	//-----------------------------------------------------------------------
@@ -89,8 +90,10 @@ module vpc_tb;
 	end
 
 	bit [TEST_COUNT-1:0]  done = '0;
+	uwire  stall_done;
+	vpc_stall_test stall_test (.clk, .rst, .done(stall_done));
 	always_comb begin
-		if(&done) begin
+		if((&done) && stall_done) begin
 			$display("RESULT PASS");
 			$finish;
 		end
@@ -150,10 +153,11 @@ module vpc_tb;
 		int unsigned  RxCnt = 0;
 		int unsigned  DataChecks = 0;
 		int unsigned  PaddingChecks = 0;
+		int unsigned  HeldChecks = 0;
 
 		task automatic report_checks();
-			$display("CHECK RECEIPT top=vpc_tb config=unnamed stage=sim case=%0d data_elements=%0d padding_elements=%0d output_beats=%0d",
-				t, DataChecks, PaddingChecks, RxCnt);
+			$display("CHECK RECEIPT top=vpc_tb config=unnamed stage=sim case=%0d data_elements=%0d padding_elements=%0d output_beats=%0d held_checks=%0d",
+				t, DataChecks, PaddingChecks, RxCnt, HeldChecks);
 		endtask : report_checks
 
 		initial begin
@@ -264,6 +268,29 @@ module vpc_tb;
 			end
 		end
 
+		// A stalled output beat must hold its data, padding included.
+		logic   Held = 0;
+		odat_t  HeldDat = 'x;
+		always_ff @(posedge clk) begin
+			if(rst) begin
+				Held <= 0;
+				HeldChecks = 0;
+			end
+			else begin
+				if(Held) begin
+					HeldChecks++;
+					assert(ovld && (odat === HeldDat)) else begin
+						$display("RESULT FAIL");
+						report_checks();
+						$error("[%0d] Output changed under backpressure: %0h -> %0h.", t, HeldDat, odat);
+						$stop;
+					end
+				end
+				Held    <= ovld && !ordy;
+				HeldDat <= odat;
+			end
+		end
+
 		// Timing diagnostics (skip first quarter as warm-up)
 		localparam int unsigned  WARMUP = ROUNDS/4;
 		int unsigned  RateT0   = 0;
@@ -305,6 +332,11 @@ module vpc_tb;
 				report_checks();
 				$fatal(1, "[%0d] Incorrect number of compared vector elements.", t);
 			end
+			assert(!CFG.throttled || (HeldChecks > 0)) else begin
+				$display("RESULT FAIL");
+				report_checks();
+				$fatal(1, "[%0d] No held-output comparison in a throttled case.", t);
+			end
 			report_checks();
 
 			// Report timing; the rate condition below warns only.
@@ -336,3 +368,173 @@ module vpc_tb;
 
 `default_nettype wire
 endmodule : vpc_tb
+
+/****************************************************************************
+ * Copyright Advanced Micro Devices, Inc.
+ * SPDX-License-Identifier: MIT
+ *
+ * @author	Thomas Keller <github@tafk.dev>
+ * @brief	A serializer's padded tail stalled across the next input handshake.
+ ***************************************************************************/
+
+module vpc_stall_test (
+	input  logic  clk,
+	input  logic  rst,
+	output bit    done = 0
+);
+`default_nettype none
+
+	typedef logic [1:0][5:0]  beat_t;
+	logic [5:0][5:0]  idat = 'x;
+	logic  ivld = 0;
+	uwire  irdy;
+	uwire beat_t  odat;
+	uwire  ovld;
+	logic  ordy = 0;
+	bit    Witness = 0;
+	beat_t HeldDat;
+	int unsigned DataChecks = 0;
+	int unsigned PaddingChecks = 0;
+	int unsigned HeldChecks = 0;
+	int unsigned TailChecks = 0;
+
+	vpc #(.W(6), .N(3), .PI(6), .PO(2)) dut (
+		.clk, .rst, .idat, .ivld, .irdy, .odat, .ovld, .ordy
+	);
+
+	task automatic report_checks();
+		$display("CHECK RECEIPT top=vpc_tb config=unnamed stage=sim case=stall_trace data_elements=%0d padding_elements=%0d held_elements=%0d overlap_tail_elements=%0d witness=%0d",
+			DataChecks, PaddingChecks, HeldChecks, TailChecks, Witness);
+	endtask : report_checks
+
+	initial begin
+		$display("CHECK START top=vpc_tb scope=%m config=unnamed stage=sim case=stall_trace W=6 N=3 PI=6 PO=2 idat_bits=%0d odat_bits=%0d", $bits(dut.idat), $bits(dut.odat));
+		assert(($bits(dut.idat) == 36) && ($bits(dut.odat) == 12)) else begin
+			$display("RESULT FAIL");
+			report_checks();
+			$fatal(1, "Stall trace DUT port widths do not match its lane widths.");
+		end
+		@(negedge clk iff !rst);
+		// A's lane 3 is unused, nonzero, and belongs to its padded tail.
+		idat = '{6'h36, 6'h35, 6'h34, 6'h33, 6'h12, 6'h11};
+		ivld = 1;
+		ordy = 1;
+		@(posedge clk);
+		assert(ivld && irdy) else begin
+			$display("RESULT FAIL");
+			report_checks();
+			$fatal(1, "Missing witness: vector A was not accepted.");
+		end
+
+		@(negedge clk);
+		ivld = 0;
+		@(posedge clk);
+		assert(ovld && ordy) else begin
+			$display("RESULT FAIL");
+			report_checks();
+			$fatal(1, "Missing witness: expected output handshake did not occur.");
+		end
+		DataChecks += 2;
+		assert(odat === beat_t'({6'h12, 6'h11})) else begin
+			$display("RESULT FAIL");
+			report_checks();
+			$fatal(1, "Vector A's first pair was not consumed correctly.");
+		end
+
+		@(negedge clk);
+		ordy = 0;
+		idat = '{6'h26, 6'h25, 6'h24, 6'h23, 6'h22, 6'h21};
+		ivld = 1;
+		@(posedge clk);
+		Witness = ovld && !ordy && ivld && irdy;
+		assert(Witness) else begin
+			$display("RESULT FAIL");
+			report_checks();
+			$fatal(1, "Missing witness: vector B was not accepted while A's tail stalled.");
+		end
+		TailChecks += 2;
+		assert(odat === beat_t'({6'h00, 6'h33})) else begin
+			$display("RESULT FAIL");
+			report_checks();
+			$fatal(1, "Vector A's tail was not padded before the overlap.");
+		end
+		HeldDat = odat;
+		$display("Stall witness: vector B accepted while vector A's padded tail is held.");
+
+		// Sample after the input handshake has changed the fill state.
+		@(negedge clk);
+		ivld = 0;
+		repeat(3) begin
+			assert(Witness && ovld && !ordy) else begin
+				$display("RESULT FAIL");
+				report_checks();
+				$fatal(1, "Missing witness: the overlapped output tail was not stalled.");
+			end
+			HeldChecks += 2;
+			assert(odat === HeldDat) else begin
+				$display("RESULT FAIL");
+				report_checks();
+				$fatal(1, "Output changed under backpressure after accepting vector B: %0h -> %0h.", HeldDat, odat);
+			end
+			@(negedge clk);
+		end
+
+		ordy = 1;
+		@(posedge clk);
+		assert(ovld && ordy) else begin
+			$display("RESULT FAIL");
+			report_checks();
+			$fatal(1, "Missing witness: expected output handshake did not occur.");
+		end
+		DataChecks++;
+		PaddingChecks++;
+		assert(odat === HeldDat) else begin
+			$display("RESULT FAIL");
+			report_checks();
+			$fatal(1, "Vector A's held tail was not consumed correctly.");
+		end
+		@(posedge clk);
+		assert(ovld && ordy) else begin
+			$display("RESULT FAIL");
+			report_checks();
+			$fatal(1, "Missing witness: expected output handshake did not occur.");
+		end
+		DataChecks += 2;
+		assert(odat === beat_t'({6'h22, 6'h21})) else begin
+			$display("RESULT FAIL");
+			report_checks();
+			$fatal(1, "Vector B's first pair was not consumed correctly.");
+		end
+		@(posedge clk);
+		assert(ovld && ordy) else begin
+			$display("RESULT FAIL");
+			report_checks();
+			$fatal(1, "Missing witness: expected output handshake did not occur.");
+		end
+		DataChecks++;
+		PaddingChecks++;
+		assert(odat === beat_t'({6'h00, 6'h23})) else begin
+			$display("RESULT FAIL");
+			report_checks();
+			$fatal(1, "Vector B's tail was not padded correctly.");
+		end
+		@(negedge clk);
+		ordy = 0;
+		assert(!ovld) else begin
+			$display("RESULT FAIL");
+			report_checks();
+			$fatal(1, "Unexpected output after both vectors drained.");
+		end
+		assert((DataChecks == 6) && (PaddingChecks == 2) &&
+			(HeldChecks == 6) && (TailChecks == 2) && Witness) else begin
+			$display("RESULT FAIL");
+			report_checks();
+			$fatal(1, "Stall trace compared an incorrect number of elements.");
+		end
+		report_checks();
+		$display("Stall trace PASS: two vectors, four output beats, overlap witnessed.");
+		done = 1;
+	end
+
+endmodule : vpc_stall_test
+`default_nettype wire
