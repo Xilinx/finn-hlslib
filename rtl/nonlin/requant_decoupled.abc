@@ -7,3 +7,5 @@
 #############################################################################
 
 read_sv	requant_decoupled.sv
+setup_tb	requant_decoupled_tb
+require_result
