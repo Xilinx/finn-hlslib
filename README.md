@@ -42,6 +42,7 @@ kernel uses (including the `FINN_RESET` macro for releases before Vitis HLS 2025
 | `rtl/` | RTL kernels (SystemVerilog, VHDL), `abc.tcl` build system, `abc_reader.py`, `run_tests.sh` |
 | `hls/` | HLS kernels (C++), `hbc.tcl` build system, `run_tests.sh` |
 | `scripts/` | Shared test runner infrastructure |
+| `rules/` | Coding rules for the SystemVerilog, C++ and HLS sources |
 | `build/` | Build trees of the test runners (not tracked) |
 
 ### RTL file naming
@@ -242,8 +243,10 @@ pip install pre-commit && pre-commit install
 
 ## Contributing
 
-The library follows the FINN project's rules: see FINN's
-[CONTRIBUTING.md](https://github.com/Xilinx/finn/blob/main/CONTRIBUTING.md).
+The library follows the FINN project's contribution process: see FINN's
+[CONTRIBUTING.md](https://github.com/Xilinx/finn/blob/main/CONTRIBUTING.md). Its coding rules
+for SystemVerilog, C++ and HLS are in [`rules/`](rules/README.md); the rules common to all
+sources and the Python rules are FINN's.
 
 ## Authors
 
