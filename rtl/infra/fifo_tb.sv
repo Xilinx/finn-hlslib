@@ -25,12 +25,12 @@ module fifo_tb;
 
 	//-----------------------------------------------------------------------
 	// Test Configurations
-	localparam int unsigned  TEST_COUNT = 18;
+	localparam int unsigned  TEST_COUNT = 19;
 	localparam int unsigned  DEPTHS[TEST_COUNT] = '{
 		2, 5, 17, 18, 32,       // shift: minimum, mid, SRL16/SRL32, capacity 33 upper end
 		33, 34, 50, 65, 256,    // distributed: capacity 34 lower end, mid, capacity 257 upper end
 		257, 258, 750, 2028,    // block: capacity 258 lower end, single/split, depth 2028 upper end
-		2029, 2100, 4113, 4200  // ultra: depth 2029 lower end, single and split memories
+		2029, 2064, 2100, 4113, 4200  // ultra: depth 2029 lower end, single and split memories
 	};
 
 	bit [TEST_COUNT-1:0]  done = '0;
@@ -93,6 +93,11 @@ module fifo_tb;
 					assert(irdy || wait_cycles < 2*DEPTH + 16) else
 						$fatal(1, "Test #%0d (depth=%0d): Backpressure before advertised capacity, item=%0d.", t, DEPTH, i);
 				end while(!irdy);
+				// A gap after the first item leaves a bubble in a stalled read pipeline.
+				if(i == 0) begin
+					ivld <= 0;
+					repeat(8) @(posedge clk);
+				end
 			end
 			ivld <= 0;
 			idat <= 'x;
@@ -113,6 +118,15 @@ module fifo_tb;
 				$fatal(1, "Test #%0d (depth=%0d): Fill did not drain, count=%0d.", t, DEPTH, count);
 			$display("Test #%0d (depth=%0d): Capacity %0d filled and drained.", t, DEPTH, CAPACITY);
 			FillDone = 1;
+		end
+
+		//- Occupancy Contract ----------
+		// irdy is registered, so a FIFO holding DEPTH items must still take a push.
+		always_ff @(posedge clk) begin
+			if(!rst) begin
+				assert(irdy || (count > DEPTH)) else
+					$fatal(1, "Test #%0d (depth=%0d): Backpressure at occupancy %0d within DEPTH.", t, DEPTH, count);
+			end
 		end
 
 		//- Stimulus Feed ---------------
