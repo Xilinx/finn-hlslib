@@ -5,12 +5,13 @@
 # @brief	colbuf_window: dense window server by column buffers.
 # @author	Thomas B. Preußer <thomas.preusser@amd.com>
 #
-# colbuf_window_tb runs its 12 configurations itself, random and full rate
+# colbuf_window_tb runs its 21 configurations itself, random and full rate
 # (FINN: test_fpgadataflow_dotp_rtl[colbuf_window_tb]). The full-rate runs
-# check their cycles per frame against those of FINN's model,
-# finn.util.window.Window(H, W, 1, KH, KW, SH, SW, 1, 1, 1, G, NF,
-# colbuf=True).cycles(), recorded in the testbench's configuration table;
-# rerun the model there when the core's timing changes.
+# take each beat R cycles after it appears (a width split) and check their
+# cycles per frame against those of FINN's model,
+# finn.util.window.Window(H, W, 1, KH, KW, SH, SW, 1, 1, 1, G, NF, split=R,
+# colbuf=True).cycles() with colbuf_depth D, recorded in the testbench's
+# configuration table; rerun the model there when the core's timing changes.
 #############################################################################
 
 import	@infra/delay_line

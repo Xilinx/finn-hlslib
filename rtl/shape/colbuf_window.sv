@@ -31,8 +31,14 @@
  *     takes a column only into a free entry (credits per buffer).
  *  D = S + ceil(SW/G) entries per buffer hold the current window and the
  *  columns of the next one, so that the windows of a band follow without a
- *  bubble. The memories map to LUTRAM (RAM_STYLE) with an asynchronous read
- *  into the output register.
+ *  bubble. This is the default and the least depth. More entries let the
+ *  input run ahead into the next bands, so that the start of a band and
+ *  the rows off the stride grid (between bands and frames) are taken while
+ *  the previous band is still served: a consumer slower than the input
+ *  then need not wait for it. The read compares its band with the write's
+ *  modulo 2**BAND_BITS, wide enough for every band the depth lets the
+ *  write run ahead. The memories map to LUTRAM (RAM_STYLE) with an
+ *  asynchronous read into the output register.
  *
  *  Requirements: KW divisible by G, W >= KW, H >= KH. Rows and columns
  *  beyond the last full window are dropped as by the window core.
@@ -52,7 +58,7 @@ module colbuf_window #(
 
 	int unsigned  G,	// columns per sub-beat
 	int unsigned  NF = 1,	// replays of each window
-	int unsigned  D = KW/G + (SW+G-1)/G,	// column buffer depth
+	int unsigned  D = KW/G + (SW+G-1)/G,	// column buffer depth, at least this default
 
 	parameter  RAM_STYLE = "distributed",	// column buffers
 	parameter  ROW_STYLE = "auto",	// row buffers, see delay_line
@@ -103,6 +109,10 @@ module colbuf_window #(
 	localparam int unsigned  NF_BITS = 1 + $clog2(NF);
 	localparam int unsigned  OW_BITS = 1 + $clog2(OW);
 	localparam int unsigned  WIDE_BITS = W_BITS + S_BITS + G_BITS + 1;
+	// bands the write may be ahead of the read: the read holds at least the
+	// S entries of its window in every buffer, a band takes at least W/G
+	localparam int unsigned  AHEAD = (D - S)/(W/G) + 1;
+	localparam int unsigned  BAND_BITS = $clog2(AHEAD + 1);
 
 	typedef logic [D_BITS-1:0]  ptr_t;
 	typedef ptr_t  ptr_vector_t[G];
@@ -203,7 +213,7 @@ module colbuf_window #(
 
 	uwire  in_free;	// the buffer of the incoming beat has a free entry
 	uwire [W_BITS-1:0]  w_cnt;	// columns written of the write band
-	uwire  w_par;	// write band parity
+	uwire [BAND_BITS-1:0]  w_band;	// write band, modulo 2**BAND_BITS
 	uwire col_t  rd[G];	// entry of the sub-beat in each buffer
 	uwire  emit;	// load a sub-beat into the output register
 	uwire  last_j, last_n;
@@ -213,14 +223,14 @@ module colbuf_window #(
 		logic [G_BITS-1:0]  WrR = 'x;
 		logic  WrEnd = 'x;	// ... completing the band
 		logic [W_BITS-1:0]  WCnt = 0;
-		logic  WPar = 0;
+		logic [BAND_BITS-1:0]  WBand = 0;
 		always_ff @(posedge clk) begin
 			if(rst) begin
 				WrPend <= 0;
 				WrR <= 'x;
 				WrEnd <= 'x;
 				WCnt <= 0;
-				WPar <= 0;
+				WBand <= 0;
 			end
 			else begin
 				WrPend <= in_fire && in_row;
@@ -228,12 +238,12 @@ module colbuf_window #(
 				WrEnd <= in_end;
 				if(WrPend) begin
 					WCnt <= WrEnd? 0 : WCnt + 1;
-					WPar <= WPar ^ WrEnd;
+					WBand <= WBand + WrEnd;
 				end
 			end
 		end
 		assign	w_cnt = WCnt;
-		assign	w_par = WPar;
+		assign	w_band = WBand;
 
 		uwire  free_r[G];
 		for(genvar  r = 0; r < G; r++) begin : genBuf
@@ -304,7 +314,7 @@ module colbuf_window #(
 		logic [G_BITS-1:0]  M = 0;	// W0 mod G
 		logic [NF_BITS-1:0]  N = 0;	// replay
 		logic [S_BITS-1:0]  J = 0;	// sub-beat
-		logic  RPar = 0;	// read band parity
+		logic [BAND_BITS-1:0]  RBand = 0;	// read band, modulo 2**BAND_BITS
 
 		logic [OUT_WIDTH-1:0]  ODat = 'x;
 		logic  OVld = 0;
@@ -313,7 +323,7 @@ module colbuf_window #(
 
 		// the columns of the sub-beat are written
 		uwire [WIDE_BITS-1:0]  need = W0 + (J+1)*G;
-		uwire  avail = (w_par != RPar) || (need <= w_cnt);
+		uwire  avail = (w_band != RBand) || (need <= w_cnt);
 		assign	emit = avail && (!OVld || ordy);
 
 		assign	last_j = J == S-1;
@@ -347,7 +357,7 @@ module colbuf_window #(
 				M <= 0;
 				N <= 0;
 				J <= 0;
-				RPar <= 0;
+				RBand <= 0;
 				ODat <= 'x;
 				OVld <= 0;
 			end
@@ -372,7 +382,7 @@ module colbuf_window #(
 								W0 <= 0;
 								Q <= 0;
 								M <= 0;
-								RPar <= !RPar;
+								RBand <= RBand + 1;
 							end
 						end
 					end
