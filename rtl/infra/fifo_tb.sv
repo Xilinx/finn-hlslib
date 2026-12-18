@@ -33,10 +33,36 @@ module fifo_tb;
 		2029, 2064, 2100, 4113, 4200  // ultra: depth 2029 lower end, single and split memories
 	};
 
+	// Unstalled bursts: every depth above, and the two deepest ultra depths
+	// of each read pipeline length up to full rate. LATENCY is the most clocks
+	// from the edge taking the first word to the edge delivering it.
+	localparam int unsigned  BURST_COUNT = 27;
+	localparam int unsigned  BURST_WINDOW = 128;
+	localparam int unsigned  BURST_DEPTHS[BURST_COUNT] = '{
+		2, 5, 17, 18, 32,
+		33, 34, 50, 65, 256,
+		257, 258, 750, 2028,
+		2029, 2064, 2100, 4113, 4200,
+		12304, 12305, 24592, 24593, 49168, 49169, 98320, 98321
+	};
+	localparam int unsigned  BURST_LATENCY[BURST_COUNT] = '{
+		2, 2, 2, 2, 2,          // shift
+		2, 2, 2, 2, 2,          // distributed
+		3, 3, 3, 3,             // block
+		6, 6, 6, 6, 6,          // ultra: read pipeline of 3 stages
+		6, 6, 7, 7, 9, 9, 13, 13  // ... of 3, 4, 6 and 10 stages
+	};
+
 	bit [TEST_COUNT-1:0]  done = '0;
+	bit [BURST_COUNT-1:0]  burst_done = '0;
+	bit [BURST_COUNT-1:0]  burst_fail = '0;
 	always_comb begin
-		if(&done) begin
-			$display("RESULT PASS top=fifo_tb stage=sim data_width=%0d tests=%0d", DATA_WIDTH, TEST_COUNT);
+		if(&burst_done && |burst_fail) begin
+			$display("RESULT FAIL top=fifo_tb stage=sim data_width=%0d bursts_failed=%0d", DATA_WIDTH, $countones(burst_fail));
+			$fatal(1, "FIFO burst test failed.");
+		end
+		else if(&done && &burst_done) begin
+			$display("RESULT PASS top=fifo_tb stage=sim data_width=%0d tests=%0d", DATA_WIDTH, TEST_COUNT + BURST_COUNT);
 			$finish;
 		end
 	end
@@ -223,6 +249,84 @@ module fifo_tb;
 			done[t] <= 1;
 		end
 	end : genTests
+
+	//-----------------------------------------------------------------------
+	// Unstalled Bursts
+	//	Source and sink are ready from reset: the first word must leave within
+	//	LATENCY clocks and each of the BURST_WINDOW clocks from then on must
+	//	deliver a word.
+	for(genvar  t = 0; t < BURST_COUNT; t++) begin : genBursts
+		localparam int unsigned  DEPTH = BURST_DEPTHS[t];
+		localparam int unsigned  LATENCY = BURST_LATENCY[t];
+
+		dat_t  idat;
+		logic  ivld;
+		uwire  irdy;
+		uwire dat_t  odat;
+		uwire  ovld;
+		logic  ordy;
+		fifo #(
+			.DATA_WIDTH(DATA_WIDTH),
+			.DEPTH(DEPTH)
+		) dut (
+			.clk, .rst,
+			.idat, .ivld, .irdy,
+			.odat, .ovld, .ordy,
+			.count(), .maxcount()
+		);
+
+		initial begin
+			automatic int unsigned  clocks  = 0;	// clock edges since the first push
+			automatic int unsigned  latency = 0;	// clocks to the first delivery
+			automatic int unsigned  burst   = 0;	// words delivered within the window
+			automatic int unsigned  pushed  = 0;
+			automatic int unsigned  popped  = 0;
+
+			idat = 'x;
+			ivld = 0;
+			ordy = 0;
+			@(posedge clk iff !rst);
+			idat <= 0;
+			ivld <= 1;
+			ordy <= 1;
+			forever begin
+				@(posedge clk);
+				if(pushed > 0)  clocks++;
+				if(ovld && ordy) begin
+					assert(odat === dat_t'(popped)) else
+						$fatal(1, "Burst #%0d (depth=%0d): Output mismatch, got=%0x expected=%0x.", t, DEPTH, odat, dat_t'(popped));
+					if(popped == 0)  latency = clocks;
+					if(clocks - latency < BURST_WINDOW)  burst++;
+					popped++;
+				end
+				if(ivld && irdy) begin
+					pushed++;
+					idat <= dat_t'(pushed);
+				end
+				if((popped > 0) && (clocks - latency == BURST_WINDOW-1))  break;
+			end
+			// Report every slow depth before failing.
+			assert((latency <= LATENCY) && (burst == BURST_WINDOW)) else begin
+				$error("Burst #%0d (depth=%0d): First word after %0d clocks (at most %0d), then %0d words in %0d clocks.", t, DEPTH, latency, LATENCY, burst, BURST_WINDOW);
+				burst_fail[t] = 1;
+			end
+
+			// Drain the rest in order.
+			idat <= 'x;
+			ivld <= 0;
+			while(popped < pushed) begin
+				@(posedge clk);
+				if(ovld && ordy) begin
+					assert(odat === dat_t'(popped)) else
+						$fatal(1, "Burst #%0d (depth=%0d): Output mismatch, got=%0x expected=%0x.", t, DEPTH, odat, dat_t'(popped));
+					popped++;
+				end
+			end
+			if(!burst_fail[t])
+				$display("COMPARE PASS top=fifo_tb stage=sim burst depth=%0d data_width=%0d latency=%0d burst_words=%0d words=%0d", DEPTH, DATA_WIDTH, latency, burst, popped);
+			burst_done[t] <= 1;
+		end
+	end : genBursts
 
 `default_nettype wire
 endmodule : fifo_tb
