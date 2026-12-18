@@ -107,7 +107,8 @@ module axilite_tb #(
 
 	//-----------------------------------------------------------------------
 	// Client Stub
-	logic  Scripted = (IP_DATA_FOLD == 1);
+	logic  Scripted = 1;
+	logic  ReplyHold = 0;
 	if(1) begin : blkClient
 		data_t  Mem[2**IP_ADDR_WIDTH] = '{ default: 'x };
 
@@ -129,7 +130,7 @@ module axilite_tb #(
 				// Read Reply
 				RAck <= 0;
 				RData <= 'x;
-				if(ReplyQ.size() && (Scripted? (Cycle >= ReplyAt[0]) : ($urandom()%7 != 0))) begin
+				if(ReplyQ.size() && (Scripted? ((Cycle >= ReplyAt[0]) && !ReplyHold) : ($urandom()%7 != 0))) begin
 					void'(ReplyAt.pop_front());
 					RAck <= 1;
 					RData <= ReplyQ.pop_front();
@@ -199,6 +200,22 @@ module axilite_tb #(
 		end
 		rready <= 0;
 	endtask : take_scripted_reply
+	task read_scripted_word(input addr_t  addr, input int unsigned  j, input data_t  data);
+		@(negedge clk);
+		arvalid <= 1;
+		araddr  <= (addr*IP_DATA_STRIDE + j) << 2;
+		@(posedge clk iff arready);
+		arvalid <= 0;
+		araddr  <= 'x;
+		take_scripted_reply(AXI_DATA_WIDTH'(data >> j*AXI_DATA_WIDTH));
+	endtask : read_scripted_word
+
+	// Distinct contents per address, version and bus word
+	function data_t  pattern(input addr_t  addr, input int unsigned  ver);
+		automatic logic [IP_DATA_FOLD-1:0][AXI_DATA_WIDTH-1:0]  words;
+		for(int unsigned  j = 0; j < IP_DATA_FOLD; j++)  words[j] = 'h5 | (j << 4) | (addr << 8) | (ver << 12);
+		return  data_t'(words);
+	endfunction : pattern
 
 	data_t  RefMem[2**IP_ADDR_WIDTH] = '{ default: 'x };
 	int unsigned  WrCnt = 0;
@@ -222,7 +239,7 @@ module axilite_tb #(
 		// Two distinct initialized words, replies six cycles after each IP
 		// request. Release the fixed stall independently of the second reply:
 		// a correct slave waits to issue that read until the first is taken.
-		if(Scripted) begin
+		if(IP_DATA_FOLD == 1) begin
 			WrCnt += 2;
 			issue_write(0, data_t'('h13579));
 			issue_write(1, data_t'('h02468));
@@ -245,8 +262,40 @@ module axilite_tb #(
 				end
 			join
 			$display("Scripted delayed reads completed.");
-			Scripted <= 0;
 		end
+
+		// A read of address 2 pending at the IP while writes of all words of
+		// addresses 2 and 3 complete. Its reply is then stalled on R. The read
+		// returns the IP word as it was when its word 0 was issued to the IP,
+		// all of its words from that one sample. Later reads see the writes.
+		begin
+			WrCnt += 2*IP_DATA_FOLD;
+			issue_write(2, pattern(2, 0));
+			issue_write(3, pattern(3, 0));
+			wait(WrCnt == 0);
+
+			ReplyHold <= 1;
+			@(negedge clk);
+			arvalid <= 1;
+			araddr  <= (2*IP_DATA_STRIDE) << 2;
+			@(posedge clk iff arready);
+			arvalid <= 0;
+			araddr  <= 'x;
+			@(posedge clk iff ip_en && !ip_wen);
+			WrCnt += 2*IP_DATA_FOLD;
+			issue_write(2, pattern(2, 1));
+			issue_write(3, pattern(3, 1));
+			wait(WrCnt == 0);
+			ReplyHold <= 0;
+			repeat(12) @(posedge clk);
+			take_scripted_reply(AXI_DATA_WIDTH'(pattern(2, 0)));
+			for(int unsigned  j = 1; j < IP_DATA_FOLD; j++)  read_scripted_word(2, j, pattern(2, 0));
+
+			for(int unsigned  j = 0; j < IP_DATA_FOLD; j++)  read_scripted_word(2, j, pattern(2, 1));
+			for(int unsigned  j = 0; j < IP_DATA_FOLD; j++)  read_scripted_word(3, j, pattern(3, 1));
+			$display("Scripted read during writes completed.");
+		end
+		Scripted <= 0;
 
 		// Full Initialization
 		foreach(RefMem[i]) begin
@@ -296,7 +345,7 @@ module axilite_tb #(
 			$stop;
 		end
 
-		assert((ScriptedCompared == ((IP_DATA_FOLD == 1)? 2 : 0)) &&
+		assert((ScriptedCompared == ((IP_DATA_FOLD == 1)? 2 : 0) + 3*IP_DATA_FOLD) &&
 		       (RandomCompared == RandomExpected) && (RandomCompared > 0)) else begin
 			$display("RESULT FAIL comparison coverage scripted=%0d random=%0d random_expected=%0d",
 			         ScriptedCompared, RandomCompared, RandomExpected);
