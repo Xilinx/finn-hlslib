@@ -5,7 +5,8 @@
  * @author	Thomas B. Preußer <thomas.preusser@amd.com>
  * @brief	Testbench of lookup_ext_top: every embedding and out-of-bounds
  *		indices looked up, every output word checked, the out-of-bounds
- *		count and interrupt checked at the end.
+ *		count and interrupt checked, then acknowledged in parts, in full
+ *		and repeatedly.
  ****************************************************************************/
 #include <cstdint>
 #include <iostream>
@@ -46,26 +47,28 @@ int main() {
 		oob_exp += idx >= NumEmbeddings;
 	}
 
-	// Run until the output stays quiet, validating on the fly. The software
-	// writes no acknowledge (oob_count input 0); the output is kept apart.
+	// Run until the output stays quiet, validating on the fly. The AXI-Lite
+	// register oob_count is two: the value the software wrote last (ack),
+	// which the kernel reads on every call, and the count it reports.
 	hls::stream<T_DST>  dst;
 	unsigned  cnt = 0;
 	unsigned  errors = 0;
-	unsigned  timeout = 0;
+	unsigned  ack = 0;
 	unsigned  oob_count = 0;
 	bool  oob_irq = false;
-	while(timeout < 300) {
-		unsigned  oob_reg = 0;
-		lookup_ext_top(src, dst, mem, NumEmbeddings, oob_reg, oob_irq);
-		oob_count = oob_reg;
-		if(dst.empty())  timeout++;
-		else {
-			while(!dst.empty()) {
-				T_DST const  y = dst.read();
-				unsigned const  n = cnt / EmbeddingSize;
-				unsigned const  k = cnt % EmbeddingSize;
-				if(n < NIN) {
-					unsigned const  idx = index_of(n);
+	auto const  run = [&]() {
+		unsigned  timeout = 0;
+		while(timeout < 300) {
+			unsigned  oob_reg = ack;
+			lookup_ext_top(src, dst, mem, NumEmbeddings, oob_reg, oob_irq);
+			oob_count = oob_reg;
+			if(dst.empty())  timeout++;
+			else {
+				while(!dst.empty()) {
+					T_DST const  y = dst.read();
+					unsigned const  n = cnt / EmbeddingSize;
+					unsigned const  k = cnt % EmbeddingSize;
+					unsigned const  idx = n < NIN? index_of(n) : NumEmbeddings;	// later: out of bounds
 					T_DST const  exp = word_of(idx < NumEmbeddings? idx : 0, k);
 					if(y != exp) {
 						std::cerr
@@ -73,23 +76,64 @@ int main() {
 							<< "got " << y.to_string(16) << ", exp " << exp.to_string(16) << std::endl;
 						errors++;
 					}
+					cnt++;
 				}
-				cnt++;
+				timeout = 0;
 			}
-			timeout = 0;
 		}
-	}
+	};
+	auto const  check_count = [&](char const *const  what, unsigned const  exp) {
+		if((oob_count != exp) || (oob_irq != (exp != 0))) {
+			std::cerr
+				<< what << ": out-of-bounds count " << oob_count << ", irq " << oob_irq
+				<< " instead of " << exp << ", " << (exp != 0) << '.' << std::endl;
+			errors++;
+		}
+	};
+
+	// The lookups, no acknowledge yet
+	run();
 	if(cnt != NIN*EmbeddingSize) {
 		std::cerr << (cnt < NIN*EmbeddingSize? "Missing" : "Extra") << " output: " << cnt << " words instead of " << NIN*EmbeddingSize << '.' << std::endl;
 		errors++;
 	}
-	if((oob_count != oob_exp) || (oob_irq != (oob_exp != 0))) {
-		std::cerr << "Out-of-bounds count " << oob_count << ", irq " << oob_irq << " instead of " << oob_exp << ", " << (oob_exp != 0) << '.' << std::endl;
+	check_count("Lookups", oob_exp);
+
+	// Acknowledges: a write of v takes v off the count. A write is seen as a
+	// change of the written value, so that a repeated value acknowledges once.
+	static_assert(NIN >= 18, "Two acknowledges need at least 3 out-of-bounds lookups.");
+	ack = 1;	// part of the count
+	run();
+	check_count("Acknowledge of 1", oob_exp - 1);
+	run();	// the same value again: no new write
+	check_count("Repeated acknowledge of 1", oob_exp - 1);
+	ack = oob_exp - 1;	// the rest
+	run();
+	check_count("Acknowledge of the rest", 0);
+
+	// Counting resumes from zero; the acknowledge register still holds the
+	// last write, which must not be taken again
+	unsigned  oob_more = 0;
+	for(unsigned  n = 0; n < 3; n++) {
+		src.write(T_SRC(NumEmbeddings + n));
+		oob_more++;
+	}
+	unsigned const  cnt0 = cnt;
+	run();
+	if(cnt - cnt0 != oob_more*EmbeddingSize) {
+		std::cerr << "Out-of-bounds lookups after the acknowledge: " << (cnt - cnt0) << " words." << std::endl;
 		errors++;
 	}
+	check_count("Lookups after the acknowledge", oob_more);
+	ack = 0;	// acknowledges nothing, ...
+	run();
+	check_count("Acknowledge of 0", oob_more);
+	ack = oob_more;	// ... but makes the same value as before a new write
+	run();
+	check_count("Acknowledge of all", 0);
 
 	if(errors == 0) {
-		std::cout << "Test passed: " << cnt << " words, " << oob_count << " out-of-bounds lookups verified (cfg " << LOOKUP_EXT_CFG << ")." << std::endl;
+		std::cout << "Test passed: " << cnt << " words, " << oob_exp << " out-of-bounds lookups verified (cfg " << LOOKUP_EXT_CFG << ")." << std::endl;
 	}
 	return  errors;
 }

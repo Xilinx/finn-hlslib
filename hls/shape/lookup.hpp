@@ -51,6 +51,15 @@ namespace finn {
  * inputs (mapped to index 0). The counters are the state the reset clears
  * (rst); the top resets it by FINN_RESET (utils.hpp) before
  * Vitis HLS 2025.2.
+ *
+ * oob_count is an AXI-Lite register: a read returns the count of
+ * out-of-bounds inputs not yet acknowledged, oob_irq is high while it is
+ * not zero. Writing v acknowledges v of them: the count drops by v (by all
+ * of it if v exceeds it), so writing back the count read clears what was
+ * read without losing inputs counted since. A write is seen as a change of
+ * the written value (the kernel sees the value, not the write): writing the
+ * value of the previous write again acknowledges nothing; write 0 in
+ * between to acknowledge the same number twice in a row.
  */
 template <
 	unsigned  EmbeddingSize,                            // Number of memory words per embedding
@@ -62,8 +71,8 @@ class LookupExt {
 public:
 	// The state the reset clears, the initializers are the reset values
 	struct {
-		unsigned  oob_count_li = 0;
-		unsigned  oob_count_int = 0;
+		unsigned  oob_count_li = 0;	// last acknowledge written
+		unsigned  oob_count_int = 0;	// unacknowledged out-of-bounds inputs
 	}  rst;
 
 	void execute(
@@ -77,9 +86,11 @@ public:
 #pragma HLS pipeline II=EmbeddingSize+9 style=flp
 #pragma HLS reset variable=rst
 
+		// Acknowledge on a newly written value
 		if(oob_count != rst.oob_count_li) {
-			rst.oob_count_int -= rst.oob_count_li;
-			rst.oob_count_li   = oob_count;
+			unsigned const  ack = oob_count;
+			rst.oob_count_int = ack < rst.oob_count_int? rst.oob_count_int - ack : 0;
+			rst.oob_count_li  = ack;
 		}
 		if(!in0.empty()) {
 			T_SRC const  x = in0.read();
