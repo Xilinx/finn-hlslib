@@ -12,9 +12,10 @@
  *  (g*KH + kh)*SIMD + s = element s of the column (oh*SH + kh,
  *  ow*SW + j*G + g) of its frame, beats in the order (oh, ow, nf, j); odat
  *  and ovld must hold while ordy is low, and no beat may be missing or
- *  extra. The full-rate run reports its cycles per frame (CYCLES) for the
- *  model in finn.util.window and checks them against NF*S per window plus
- *  one cycle per input beat.
+ *  extra. The full-rate run reports its cycles per frame (CYCLES) and
+ *  checks them against those of FINN's model (generic CYCLES), recorded in
+ *  the CFG table: Window(H, W, 1, KH, KW, SH, SW, 1, 1, 1, G, NF,
+ *  colbuf=True).cycles() of finn/util/window.py.
  *****************************************************************************/
 
 module colbuf_window_check #(
@@ -27,6 +28,7 @@ module colbuf_window_check #(
 	int unsigned  SW,
 	int unsigned  G,
 	int unsigned  NF,
+	int unsigned  CYCLES,	// expected cycles per frame at full rate
 	bit  RANDOM = 1,	// 0: no input gaps nor backpressure, report the cycles
 	int unsigned  FRAMES = 3,
 	int unsigned  SEED = 1
@@ -162,8 +164,8 @@ module colbuf_window_check #(
 			automatic int unsigned  per_frame = (FirstAt[FRAMES-1] - FirstAt[0])/(FRAMES-1);
 			$display("CYCLES H=%0d W=%0d KH=%0d KW=%0d SH=%0d SW=%0d G=%0d NF=%0d per_frame=%0d beats=%0d",
 				H, W, KH, KW, SH, SW, G, NF, per_frame, BEATS);
-			if(per_frame > BEATS + H*W) begin
-				$error("%m: %0d cycles per frame beyond %0d", per_frame, BEATS + H*W);
+			if(per_frame != CYCLES) begin
+				$error("%m: %0d cycles per frame, the model expects %0d", per_frame, CYCLES);
 				Errors++;
 			end
 		end
@@ -176,21 +178,23 @@ endmodule : colbuf_window_check
 module colbuf_window_tb;
 
 	localparam int unsigned  N_CFG = 12;
-	// H, W, KH, KW, SH, SW, G, NF, SIMD
-	typedef int unsigned  cfg_t[9];
+	// H, W, KH, KW, SH, SW, G, NF, SIMD, and the cycles per frame at full rate
+	// of FINN's model: Window(H, W, 1, KH, KW, SH, SW, 1, 1, 1, G, NF,
+	// colbuf=True).cycles() of finn/util/window.py
+	typedef int unsigned  cfg_t[10];
 	localparam cfg_t  CFG[N_CFG] = '{
-		'{ 5,  6, 3,  3, 1, 1, 3, 1, 2 },	// S = 1
-		'{ 6, 12, 3,  6, 1, 2, 3, 4, 2 },	// cnv L1: CF = 2, S = 2, G does not divide SW
-		'{ 5, 20, 3, 12, 1, 4, 1, 5, 2 },	// cnv L4: CF = 4, G = 1
-		'{ 5, 24, 3, 24, 1, 8, 3, 3, 1 },	// INT8: CF = 8, S = 8
-		'{ 3, 48, 3, 48, 1, 16, 1, 2, 1 },	// gtsrb L5: CF = 16, a single window per row
-		'{ 4, 36, 3, 24, 1, 8, 3, 2, 1 },	// several windows per row, rotation
-		'{ 7, 15, 3,  9, 2, 3, 3, 2, 1 },	// SH = 2, SW = G: no rotation
-		'{ 9, 14, 2,  4, 2, 2, 4, 1, 1 },	// KH = 2, SH = 2, trailing row
-		'{ 3, 17, 1,  6, 1, 2, 2, 3, 1 },	// KH = 1 (1D), trailing columns
-		'{ 6, 10, 3,  6, 3, 4, 2, 1, 3 },	// SH = KH, SW = 4: windows without overlap
-		'{ 4,  9, 4,  9, 1, 3, 1, 2, 1 },	// KH = H, G = 1, S = 9
-		'{ 5, 16, 3,  8, 1, 2, 4, 3, 2 }	// G = 4, D = S + 1
+		'{ 5,  6, 3,  3, 1, 1, 3, 1, 2,  30 },	// S = 1
+		'{ 6, 12, 3,  6, 1, 2, 3, 4, 2, 152 },	// cnv L1: CF = 2, S = 2, G does not divide SW
+		'{ 5, 20, 3, 12, 1, 4, 1, 5, 2, 540 },	// cnv L4: CF = 4, G = 1
+		'{ 5, 24, 3, 24, 1, 8, 3, 3, 1, 138 },	// INT8: CF = 8, S = 8
+		'{ 3, 48, 3, 48, 1, 16, 1, 2, 1, 144 },	// gtsrb L5: CF = 16, a single window per row
+		'{ 4, 36, 3, 24, 1, 8, 3, 2, 1, 154 },	// several windows per row, rotation
+		'{ 7, 15, 3,  9, 2, 3, 3, 2, 1, 111 },	// SH = 2, SW = G: no rotation
+		'{ 9, 14, 2,  4, 2, 2, 4, 1, 1, 126 },	// KH = 2, SH = 2, trailing row
+		'{ 3, 17, 1,  6, 1, 2, 2, 3, 1, 177 },	// KH = 1 (1D), trailing columns
+		'{ 6, 10, 3,  6, 3, 4, 2, 1, 3,  60 },	// SH = KH, SW = 4: windows without overlap
+		'{ 4,  9, 4,  9, 1, 3, 1, 2, 1,  36 },	// KH = H, G = 1, S = 9
+		'{ 5, 16, 3,  8, 1, 2, 4, 3, 2, 122 }	// G = 4, D = S + 1
 	};
 
 	logic  clk = 0;
@@ -205,6 +209,7 @@ module colbuf_window_tb;
 			colbuf_window_check #(
 				.H(CFG[i][0]), .W(CFG[i][1]), .KH(CFG[i][2]), .KW(CFG[i][3]),
 				.SH(CFG[i][4]), .SW(CFG[i][5]), .G(CFG[i][6]), .NF(CFG[i][7]), .SIMD(CFG[i][8]),
+				.CYCLES(CFG[i][9]),
 				.RANDOM(rnd), .SEED(1 + 2*i + rnd)
 			) check (.clk, .rst, .done(done[2*i+rnd]), .errors(errors[2*i+rnd]), .beats(beats[2*i+rnd]));
 		end : genRun
