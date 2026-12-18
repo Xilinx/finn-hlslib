@@ -12,10 +12,32 @@
 
 #include "tensor.hpp"
 
+// Testbench Configuration Selection, set by layernorm.hbc
+//	LAYERNORM_CFG	0: integer inputs of a large variance (default)
+//			1: float inputs, rows of a variance near the default epsilon
+//			2: integer inputs, rows of a small variance
+#ifndef LAYERNORM_CFG
+# define LAYERNORM_CFG 0
+#endif
+
+#if LAYERNORM_CFG == 0
 constexpr unsigned  N    = 384;
 constexpr unsigned  SIMD =   4;
 using  TI = ap_int<5>;
 using  TO = float;
+#elif LAYERNORM_CFG == 1
+constexpr unsigned  N    = 32;
+constexpr unsigned  SIMD =  4;
+using  TI = float;
+using  TO = float;
+#elif LAYERNORM_CFG == 2
+constexpr unsigned  N    = 32;
+constexpr unsigned  SIMD =  4;
+using  TI = ap_int<5>;
+using  TO = float;
+#else
+# error "Unknown LAYERNORM_CFG."
+#endif
 
 void layernorm_top(
 	hls::stream<tensor<TI, SIMD>> &src,
