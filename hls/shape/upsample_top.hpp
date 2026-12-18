@@ -65,7 +65,7 @@ constexpr unsigned  WO = 7;
 constexpr unsigned  CF = 1;
 constexpr unsigned  SIMD = 2;
 #elif UPSAMPLE_CFG == 5
-// 2D identity: all dimensions copied, a one-word buffer
+// 2D identity: all dimensions copied, one word to buffer (four allocated)
 constexpr unsigned  HI = 2;
 constexpr unsigned  WI = 3;
 constexpr unsigned  HO = 2;
@@ -73,7 +73,7 @@ constexpr unsigned  WO = 3;
 constexpr unsigned  CF = 1;
 constexpr unsigned  SIMD = 1;
 #elif UPSAMPLE_CFG == 6
-// 1D sequence of two pixels, factor 2: a two-word buffer
+// 1D sequence of two pixels, factor 2: two words to buffer (four allocated)
 constexpr unsigned  HI = 1;
 constexpr unsigned  WI = 2;
 constexpr unsigned  HO = 1;
@@ -81,8 +81,8 @@ constexpr unsigned  WO = 4;
 constexpr unsigned  CF = 1;
 constexpr unsigned  SIMD = 1;
 #elif UPSAMPLE_CFG == 7
-// 2D, a single pixel of all channels broadcast 1:2 in both dimensions: a
-// one-word buffer
+// 2D, a single pixel of all channels broadcast 1:2 in both dimensions: one
+// word to buffer (four allocated)
 constexpr unsigned  HI = 1;
 constexpr unsigned  WI = 1;
 constexpr unsigned  HO = 2;
