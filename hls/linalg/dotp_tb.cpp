@@ -19,8 +19,12 @@
  *  and write each output in the invocation after the one taking its last
  *  beat.
  *
- *  The synthesis tops (DOTP_CFG) are checked in csim and cosim; in csim
- *  only, every configuration of dotp_top.hpp runs as well.
+ *  Then each kernel is reset in the middle of a frame (after 1, about half
+ *  and all but one beat) and must compute the next full frame right.
+ *
+ *  The synthesis tops (DOTP_CFG) are checked in csim and cosim, their
+ *  mid-stream resets in csim only; in csim only, every configuration of
+ *  dotp_top.hpp runs as well.
  ***************************************************************************/
 #include <iostream>
 #include <random>
@@ -113,7 +117,10 @@ template<
 	typename  FD,	// dotp() under test
 	typename  FC	// dense composite with input_gen<>
 >
-int check(std::string const &name, FD &&dut, FC &&composite) {
+int check(
+	std::string const &name, FD &&dut, FC &&composite,
+	void (*const  reset)(), void (*const  reset_composite)()	// nullptr: no mid-stream resets
+) {
 	using  c = CFG;
 	using  TI = typename c::TI;
 	using  TW = typename c::TW;
@@ -134,13 +141,13 @@ int check(std::string const &name, FD &&dut, FC &&composite) {
 	auto const  w = [](unsigned  tile, unsigned  pe, unsigned  simd) {
 		return  weight_value<TW>((tile*c::PE + pe)*c::SIMD + simd);
 	};
-	std::vector<long long>  a(FRAMES * BEATS * LANES);
+	// (two more frames: a partial one and the one after a mid-stream reset)
+	std::vector<long long>  a((FRAMES+2) * BEATS * LANES);
 	for(auto &v : a)  v = elem_draw<TI>(rng());
 	auto const  act = [&a](unsigned  f, unsigned  beat, unsigned  lane) { return  a[(f*BEATS + beat)*LANES + lane]; };
 
-	// Reference outputs in order (f, nf)
-	std::vector<std::vector<long long>>  ref;
-	for(unsigned  f = 0; f < FRAMES; f++) {
+	// Reference outputs of frame f in order nf
+	auto const  expect = [&](std::vector<std::vector<long long>> &ref, unsigned const  f) {
 		for(unsigned  nf = 0; nf < c::NF; nf++) {
 			std::vector<long long>  y(c::PE, 0);
 			for(unsigned  pe = 0; pe < c::PE; pe++) {
@@ -158,7 +165,9 @@ int check(std::string const &name, FD &&dut, FC &&composite) {
 			}
 			ref.push_back(y);
 		}
-	}
+	};
+	std::vector<std::vector<long long>>  ref;
+	for(unsigned  f = 0; f < FRAMES; f++)  expect(ref, f);
 
 	auto const  beat = [&](unsigned  f, unsigned  b) {
 		act_t  x;
@@ -178,30 +187,83 @@ int check(std::string const &name, FD &&dut, FC &&composite) {
 		return  x;
 	};
 
-	{ // dotp(): replayed dense vectors, framed by last every SF beats
-		hls::stream<wgt_t>  wgt;
-		hls::stream<flit_t<act_t>>  src;
-		for(unsigned  f = 0; f < FRAMES; f++) {
-			for(unsigned  nf = 0; nf < c::NF; nf++) {
-				for(unsigned  sf = 0; sf < c::SF; sf++) {
-					auto const  x = beat(f, c::DW? nf*c::SF + sf : sf);
-					src.write(flit_t<act_t>(sf == c::SF-1, act_t(ap_uint<act_t::width>(x))));
-					if(!c::EMB)  wgt.write(tile(nf*c::SF + sf));
-				}
+	// dotp() input: the first n of the NF*SF beats of frame f, replayed dense
+	// vectors framed by last every SF beats, with their weight tiles
+	auto const  feed = [&](hls::stream<wgt_t> &wgt, hls::stream<flit_t<act_t>> &src, unsigned const  f, unsigned  n) {
+		for(unsigned  nf = 0; nf < c::NF; nf++) {
+			for(unsigned  sf = 0; sf < c::SF; sf++) {
+				if(n == 0)  return;
+				n--;
+				auto const  x = beat(f, c::DW? nf*c::SF + sf : sf);
+				src.write(flit_t<act_t>(sf == c::SF-1, act_t(ap_uint<act_t::width>(x))));
+				if(!c::EMB)  wgt.write(tile(nf*c::SF + sf));
 			}
 		}
+	};
+	// Composite input: the first n of the SF beats of frame f and, streamed,
+	// all weight tiles
+	auto const  feed_composite = [&](hls::stream<wgt_t> &wgt, hls::stream<act_t> &src, unsigned const  f, unsigned const  n) {
+		for(unsigned  sf = 0; sf < n; sf++)  src.write(act_t(ap_uint<act_t::width>(beat(f, sf))));
+		if(!c::EMB) {
+			for(unsigned  t = 0; t < c::WMEM; t++)  wgt.write(tile(t));
+		}
+	};
+
+	{ // dotp()
+		hls::stream<wgt_t>  wgt;
+		hls::stream<flit_t<act_t>>  src;
+		for(unsigned  f = 0; f < FRAMES; f++)  feed(wgt, src, f, c::NF*c::SF);
 		errors += run_dut<c, flit_t<act_t>, typename c::out_t>(name, dut, wgt, src, ref, true);
 	}
 	if(!c::DW) { // composite: input_gen<> replay in front of dotp()
 		hls::stream<wgt_t>  wgt;
 		hls::stream<act_t>  src;
-		for(unsigned  f = 0; f < FRAMES; f++) {
-			for(unsigned  sf = 0; sf < c::SF; sf++)  src.write(act_t(ap_uint<act_t::width>(beat(f, sf))));
-			if(!c::EMB) {
-				for(unsigned  t = 0; t < c::WMEM; t++)  wgt.write(tile(t));
-			}
-		}
+		for(unsigned  f = 0; f < FRAMES; f++)  feed_composite(wgt, src, f, c::SF);
 		errors += run_dut<c, act_t, typename c::out_t>(name + "_composite", composite, wgt, src, ref, false);
+	}
+
+	// Mid-stream resets: part of a frame (after 1, about half and all but one
+	// beat), stopped and reset, then a full frame. The composite takes all
+	// weight tiles with its partial input, so that dotp() drains the stream
+	// from input_gen<> before the reset.
+	std::vector<std::vector<long long>>  ref1;
+	expect(ref1, FRAMES+1);
+	if(reset) {
+		constexpr unsigned  N = c::NF*c::SF;
+		for(unsigned const  cut : { 1u, N/2 + 1, N - 1 }) {
+			hls::stream<wgt_t>  wgt;
+			hls::stream<flit_t<act_t>>  src;
+			hls::stream<typename c::out_t>  dst;
+			feed(wgt, src, FRAMES, cut);
+			for(unsigned  i = 0; i < N + IDLE_MAX; i++)  dut(wgt, src, dst);
+			while(!dst.empty())  dst.read();
+			while(!wgt.empty())  wgt.read();
+			reset();
+
+			feed(wgt, src, FRAMES+1, N);
+			errors += run_dut<c, flit_t<act_t>, typename c::out_t>(
+				name + " after a reset " + std::to_string(cut) + " beats into a frame", dut, wgt, src, ref1, false
+			);
+		}
+	}
+	if(!c::DW && reset_composite) {
+		constexpr unsigned  N = c::SF;
+		for(unsigned const  cut : { 1u, N/2 + 1, N - 1 }) {
+			hls::stream<wgt_t>  wgt;
+			hls::stream<act_t>  src;
+			hls::stream<typename c::out_t>  dst;
+			feed_composite(wgt, src, FRAMES, cut);
+			for(unsigned  i = 0; i < c::NF*N + IDLE_MAX; i++)  composite(wgt, src, dst);
+			while(!dst.empty())  dst.read();
+			while(!wgt.empty())  wgt.read();
+			reset_composite();
+
+			feed_composite(wgt, src, FRAMES+1, N);
+			errors += run_dut<c, act_t, typename c::out_t>(
+				name + "_composite after a reset " + std::to_string(cut) + " beats into a frame",
+				composite, wgt, src, ref1, false
+			);
+		}
 	}
 	return  errors? 1 : 0;
 }
@@ -212,7 +274,8 @@ int check_cfg() {
 	return  check<c>(
 		"cfg" + std::to_string(ID),
 		[](auto &wgt, auto &src, auto &dst) { dotp_run<c>::dotp(wgt, src, dst); },
-		[](auto &wgt, auto &src, auto &dst) { dotp_composite<c>::run(wgt, src, dst); }
+		[](auto &wgt, auto &src, auto &dst) { dotp_composite<c>::run(wgt, src, dst); },
+		dotp_run<c>::reset, dotp_composite<c>::reset
 	);
 }
 
@@ -229,7 +292,12 @@ int main() {
 	int  errors = check<top_cfg>(
 		"top",
 		[](auto &wgt, auto &src, auto &dst) { dotp_top(wgt, src, dst); },
-		[](auto &wgt, auto &src, auto &dst) { composite_top(wgt, src, dst); }
+		[](auto &wgt, auto &src, auto &dst) { composite_top(wgt, src, dst); },
+#if FINN_CSIM_RESET
+		dotp_top_reset, composite_top_reset
+#else
+		nullptr, nullptr	// the RTL cannot be reset from here
+#endif
 	);
 #ifndef __RTL_SIMULATION__
 	errors += check_all(std::make_integer_sequence<unsigned, DOTP_CFG_COUNT>());

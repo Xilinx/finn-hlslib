@@ -140,6 +140,11 @@ private:
 #pragma HLS inline
 		dotp_object<kernel_t, TAG>.execute(weight_rom<c>::data, src, dst);
 	}
+#ifndef __SYNTHESIS__
+public:
+	// C simulation: reset the kernel object (finn::reset_csim)
+	static void reset() { finn::reset_csim(dotp_object<kernel_t, TAG>); }
+#endif
 };
 
 /**
@@ -159,6 +164,14 @@ FINN_RESET(dotp_object<gen_t, 1>)
 		dotp_object<gen_t, 1>.execute(src, mid);
 		dotp_run<c, 1>::dotp(wgt, mid, dst);
 	}
+#ifndef __SYNTHESIS__
+	// C simulation: reset the kernel objects (finn::reset_csim); the stream
+	// between them must be empty
+	static void reset() {
+		finn::reset_csim(dotp_object<gen_t, 1>);
+		dotp_run<c, 1>::reset();
+	}
+#endif
 };
 
 template<unsigned  ID>
@@ -212,5 +225,11 @@ void composite_top(
 	hls::stream<top_cfg::act_t> &src,
 	hls::stream<top_cfg::out_t> &dst
 );
+
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel objects of the tops (finn::reset_csim)
+void dotp_top_reset();
+void composite_top_reset();
+#endif
 
 #endif

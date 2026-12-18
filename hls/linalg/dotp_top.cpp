@@ -40,3 +40,8 @@ void composite_top(
 #pragma HLS array_partition variable=top_rom::data complete dim=2
 	dotp_composite<top_cfg>::run(wgt, src, dst);
 }
+
+#ifndef __SYNTHESIS__
+void dotp_top_reset() { dotp_run<top_cfg>::reset(); }
+void composite_top_reset() { dotp_composite<top_cfg>::reset(); }
+#endif
