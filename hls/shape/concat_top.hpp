@@ -42,4 +42,9 @@ void Testbench_concat(
 	hls::stream<OUT_TYPE> &out_V
 );
 
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel object of the top (finn::reset_csim)
+void Testbench_concat_reset();
+#endif
+
 #endif

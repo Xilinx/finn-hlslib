@@ -28,3 +28,8 @@ void split_top(
 	hls::stream<T>  &src,
 	hls::stream<T> (&dst)[NUM_OUTPUTS]
 );
+
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel object of the top (finn::reset_csim)
+void split_top_reset();
+#endif

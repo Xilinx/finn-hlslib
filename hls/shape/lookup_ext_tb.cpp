@@ -6,7 +6,7 @@
  * @brief	Testbench of lookup_ext_top: every embedding and out-of-bounds
  *		indices looked up, every output word checked, the out-of-bounds
  *		count and interrupt checked, then acknowledged in parts, in full
- *		and repeatedly.
+ *		and repeatedly; in C simulation, the count after a reset.
  ****************************************************************************/
 #include <cstdint>
 #include <iostream>
@@ -131,6 +131,22 @@ int main() {
 	ack = oob_more;	// ... but makes the same value as before a new write
 	run();
 	check_count("Acknowledge of all", 0);
+
+#if FINN_CSIM_RESET
+	// Reset with lookups counted: the count restarts from zero, as does the
+	// register oob_count, which a reset clears as well
+	for(unsigned  n = 0; n < 2; n++)  src.write(T_SRC(NumEmbeddings + n));
+	run();
+	check_count("Lookups before the reset", 2);
+	lookup_ext_top_reset();
+	ack = 0;
+	src.write(T_SRC(NumEmbeddings));
+	run();
+	check_count("Lookups after the reset", 1);
+	ack = 1;
+	run();
+	check_count("Acknowledge after the reset", 0);
+#endif
 
 	if(errors == 0) {
 		std::cout << "Test passed: " << cnt << " words, " << oob_exp << " out-of-bounds lookups verified (cfg " << LOOKUP_EXT_CFG << ")." << std::endl;

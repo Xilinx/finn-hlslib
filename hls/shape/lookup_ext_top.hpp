@@ -51,4 +51,9 @@ void lookup_ext_top(
 	bool &oob_irq
 );
 
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel object of the top (finn::reset_csim)
+void lookup_ext_top_reset();
+#endif
+
 #endif

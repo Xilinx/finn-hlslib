@@ -13,10 +13,13 @@
  *  takes cycles (finn.util.window.Window.stream_cycles()), the extra one
  *  writing out the output register.
  *
+ *  Every kernel is then reset in the middle of a frame (after 1, about half
+ *  and all but one input beat) and must deliver the next full frame right.
+ *
  *  The synthesis top (WINDOW_CFG, WINDOW_SELECT, WINDOW_RAM_STYLE) is
- *  checked in csim and cosim. In csim only, every configuration of
- *  window_top.hpp runs with both tap selections and every row buffer
- *  storage.
+ *  checked in csim and cosim, its mid-stream resets in csim only. In csim
+ *  only, every configuration of window_top.hpp runs with both tap
+ *  selections and every row buffer storage.
  ***************************************************************************/
 #include <algorithm>
 #include <iostream>
@@ -63,32 +66,17 @@ long long model_cycles(bool const  shift) {
 	return  lead + 1 + FRAMES*inner + (FRAMES-1)*period(wrap) + s*c::NF;
 }
 
-template<
-	typename  CFG,
-	typename  F	// device under test: void(src, dst)
->
-int check(std::string const &name, bool const  shift, F &&dut) {
+/** Reference im2col of the frames in img in the beat order of window() */
+template<typename  CFG>
+std::vector<typename CFG::out_t> reference(std::vector<typename CFG::in_t> const &img, unsigned const  frames) {
 	using  c = CFG;
-	using  elem_t = typename c::elem_t;
-	using  in_t   = typename c::in_t;
-	using  out_t  = typename c::out_t;
+	using  out_t = typename c::out_t;
 	constexpr unsigned  S  = c::KW / c::G;
 	constexpr unsigned  OH = (c::H - (c::KH-1)*c::DH - 1)/c::SH + 1;
 	constexpr unsigned  OW = (c::W - (c::KW-1)*c::DW - 1)/c::SW + 1;
-	constexpr unsigned  IDLE_MAX = 1000;	// invocations without progress
 
-	// Random frames, img[((f*H + h)*W + w)*CF + cf]
-	std::minstd_rand  rng(4711);
-	std::vector<in_t>  img(FRAMES * c::H * c::W * c::CF);
-	hls::stream<in_t>  src;
-	for(auto &x : img) {
-		for(unsigned  s = 0; s < c::SIMD; s++)  x[s] = elem_t(rng());
-		src.write(x);
-	}
-
-	// Reference im2col in the beat order of window()
 	std::vector<out_t>  ref;
-	for(unsigned  f = 0; f < FRAMES; f++) {
+	for(unsigned  f = 0; f < frames; f++) {
 		for(unsigned  oh = 0; oh < OH; oh++) {
 			for(unsigned  m = 0; m < OW/c::L; m++) {
 				for(unsigned  cf = 0; cf < c::CF; cf++) {
@@ -111,6 +99,96 @@ int check(std::string const &name, bool const  shift, F &&dut) {
 			}
 		}
 	}
+	return  ref;
+}
+
+/**
+ * Mid-stream resets: after 1, about half and all but one input beat of a
+ * frame, the kernel is stopped and reset (reset()); a full frame of fresh
+ * pixels must then come out right.
+ */
+template<
+	typename  CFG,
+	typename  F,	// device under test: void(src, dst)
+	typename  R	// reset of the device under test: void()
+>
+int check_reset(std::string const &name, F &&dut, R &&reset) {
+	using  c = CFG;
+	using  elem_t = typename c::elem_t;
+	using  in_t   = typename c::in_t;
+	using  out_t  = typename c::out_t;
+	constexpr unsigned  IN = c::H * c::W * c::CF;
+	constexpr unsigned  IDLE_MAX = 1000;	// invocations without progress
+
+	std::minstd_rand  rng(815);
+	unsigned  errors = 0;
+	for(unsigned const  cut : { 1u, IN/2 + 1, IN - 1 }) {
+		hls::stream<in_t>  src;
+		hls::stream<out_t>  dst;
+		for(unsigned  i = 0; i < cut; i++) {
+			in_t  x;
+			for(unsigned  s = 0; s < c::SIMD; s++)  x[s] = elem_t(rng());
+			src.write(x);
+		}
+		for(unsigned  idle = 0; idle < IDLE_MAX; ) {
+			dut(src, dst);
+			bool const  progress = !src.empty() || !dst.empty();
+			while(!dst.empty())  dst.read();
+			idle = progress? 0 : idle+1;
+		}
+		reset();
+
+		std::vector<in_t>  img(IN);
+		for(auto &x : img) {
+			for(unsigned  s = 0; s < c::SIMD; s++)  x[s] = elem_t(rng());
+			src.write(x);
+		}
+		std::vector<out_t> const  ref = reference<CFG>(img, 1);
+		size_t  n = 0;
+		unsigned  e = 0;
+		for(unsigned  idle = 0; idle < IDLE_MAX; ) {
+			dut(src, dst);
+			bool  progress = !src.empty();
+			while(!dst.empty()) {
+				out_t const  y = dst.read();
+				progress = true;
+				if((n >= ref.size()) || (y != ref[n]))  e++;
+				n++;
+			}
+			idle = progress? 0 : idle+1;
+		}
+		if((n != ref.size()) || !src.empty())  e++;
+		if(e) {
+			std::cerr << name << ": " << e << " errors in the frame after a reset " << cut << " beats into a frame ("
+				<< n << " beats of " << ref.size() << ")." << std::endl;
+			errors += e;
+		}
+	}
+	std::cout << name << ": mid-stream resets: " << (errors? "FAIL" : "PASS") << std::endl;
+	return  errors? 1 : 0;
+}
+
+template<
+	typename  CFG,
+	typename  F	// device under test: void(src, dst)
+>
+int check(std::string const &name, bool const  shift, F &&dut) {
+	using  c = CFG;
+	using  elem_t = typename c::elem_t;
+	using  in_t   = typename c::in_t;
+	using  out_t  = typename c::out_t;
+	constexpr unsigned  IDLE_MAX = 1000;	// invocations without progress
+
+	// Random frames, img[((f*H + h)*W + w)*CF + cf]
+	std::minstd_rand  rng(4711);
+	std::vector<in_t>  img(FRAMES * c::H * c::W * c::CF);
+	hls::stream<in_t>  src;
+	for(auto &x : img) {
+		for(unsigned  s = 0; s < c::SIMD; s++)  x[s] = elem_t(rng());
+		src.write(x);
+	}
+
+	std::vector<out_t> const  ref = reference<CFG>(img, FRAMES);
 
 	// Invoke until the last expected beat, collecting the output after each
 	// invocation
@@ -167,10 +245,11 @@ template<unsigned  ID, window_select_e  SELECT, window_ram_e  RAM_STYLE>
 int check_variant(char const *variant) {
 	using  c = window_cfg<ID>;
 	bool const  shift = (SELECT == window_select_e::SHIFT) || ((SELECT == window_select_e::AUTO) && (c::L > 1));
-	return  check<c>(
-		"cfg" + std::to_string(ID) + variant, shift,
-		[](auto &src, auto &dst) { c::template run<SELECT, RAM_STYLE>(src, dst); }
-	);
+	auto const  dut = [](auto &src, auto &dst) { c::template run<SELECT, RAM_STYLE>(src, dst); };
+	std::string const  name = "cfg" + std::to_string(ID) + variant;
+	return
+		check<c>(name, shift, dut) +
+		check_reset<c>(name, dut, []() { c::template reset<SELECT, RAM_STYLE>(); });
 }
 
 template<unsigned  ID>
@@ -196,7 +275,11 @@ int check_all(std::integer_sequence<unsigned, IDS...>) {
 
 int main() {
 	bool const  top_shift = (TOP_SELECT == window_select_e::SHIFT) || ((TOP_SELECT == window_select_e::AUTO) && (top_cfg::L > 1));
-	int  errors = check<top_cfg>("top", top_shift, [](auto &src, auto &dst) { window_top(src, dst); });
+	auto const  top = [](auto &src, auto &dst) { window_top(src, dst); };
+	int  errors = check<top_cfg>("top", top_shift, top);
+#if FINN_CSIM_RESET
+	errors += check_reset<top_cfg>("top", top, window_top_reset);
+#endif
 #ifndef __RTL_SIMULATION__
 	errors += check_all(std::make_integer_sequence<unsigned, WINDOW_CFG_COUNT>());
 #endif

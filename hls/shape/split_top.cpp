@@ -26,3 +26,7 @@ void split_top(
 FINN_RESET(split)
 	split.execute(src, dst);
 }
+
+#ifndef __SYNTHESIS__
+void split_top_reset() { finn::reset_csim(split); }
+#endif

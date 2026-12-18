@@ -4,9 +4,11 @@
  *
  * @author	Thomas B. Preußer <thomas.preusser@amd.com>
  * @brief	Testbench of crop_top: multiple frames of distinct elements,
- *		every output element checked by its bit image.
+ *		every output element checked by its bit image; then, in C
+ *		simulation, a full frame after resets in the middle of a frame.
  ****************************************************************************/
 #include <iostream>
+#include <string>
 #include <vector>
 
 #include "crop_top.hpp"
@@ -18,11 +20,20 @@ static ap_uint<EW> elem_bits(unsigned const  n) {
 	return  ap_uint<EW>((n+1) * 2654435761u >> (32-EW));
 }
 
-int main() {
+// Input beats of frame f, the first n of them
+constexpr unsigned  IN = H*W*C/SIMD;	// input beats per frame
+static void feed(hls::stream<TV> &src, unsigned const  f, unsigned const  n = IN) {
+	for(unsigned  b = 0; b < n; b++) {
+		TV  x;
+		for(unsigned  i = 0; i < SIMD; i++)  x[i] = from_bitimage<elem_t>(elem_bits(f*H*W*C + b*SIMD + i));
+		src.write(x);
+	}
+}
 
-	// Reference: bit images of the elements inside the cropping borders
+// Reference of frames f0, ...: bit images of the elements inside the cropping borders
+static std::vector<ap_uint<EW>> reference(unsigned const  f0, unsigned const  nf) {
 	std::vector<ap_uint<EW>>  ref;
-	for(unsigned  f = 0; f < NF; f++) {
+	for(unsigned  f = f0; f < f0+nf; f++) {
 		for(unsigned  h = 0; h < H; h++) {
 			for(unsigned  w = 0; w < W; w++) {
 				bool const  keep =
@@ -34,20 +45,11 @@ int main() {
 			}
 		}
 	}
-	if(ref.size() != NF*HO*WO*C) {
-		std::cerr << "Reference of " << ref.size() << " elements instead of " << NF*HO*WO*C << '.' << std::endl;
-		return  1;
-	}
+	return  ref;
+}
 
-	// Feed all frames
-	hls::stream<TV>  src;
-	for(unsigned  n = 0; n < NF*H*W*C; n += SIMD) {
-		TV  x;
-		for(unsigned  i = 0; i < SIMD; i++)  x[i] = from_bitimage<elem_t>(elem_bits(n+i));
-		src.write(x);
-	}
-
-	// Run until the output stays quiet, validating on the fly
+// Runs the top until the output stays quiet, validating on the fly
+static unsigned run(hls::stream<TV> &src, std::vector<ap_uint<EW>> const &ref, std::string const &phase) {
 	hls::stream<TV>  dst;
 	unsigned  beats = 0;
 	unsigned  errors = 0;
@@ -62,7 +64,7 @@ int main() {
 				ap_uint<EW> const  got = to_bitimage(y[i]);
 				if((k < ref.size()) && (got != ref[k])) {
 					std::cerr
-						<< "Output mismatch at beat " << beats << ", lane " << i << ": "
+						<< phase << ": output mismatch at beat " << beats << ", lane " << i << ": "
 						<< "got " << got.to_string(16) << ", exp " << ref[k].to_string(16) << std::endl;
 					errors++;
 				}
@@ -73,17 +75,51 @@ int main() {
 	}
 	if(beats*SIMD != ref.size()) {
 		std::cerr
-			<< (beats*SIMD < ref.size()? "Missing" : "Extra") << " output: "
+			<< phase << ": " << (beats*SIMD < ref.size()? "missing" : "extra") << " output: "
 			<< beats << " beats instead of " << ref.size()/SIMD << '.' << std::endl;
 		errors++;
 	}
 	if(!src.empty()) {
-		std::cerr << "Input not consumed." << std::endl;
+		std::cerr << phase << ": input not consumed." << std::endl;
 		errors++;
 	}
+	return  errors;
+}
+
+int main() {
+	std::vector<ap_uint<EW>> const  ref = reference(0, NF);
+	if(ref.size() != NF*HO*WO*C) {
+		std::cerr << "Reference of " << ref.size() << " elements instead of " << NF*HO*WO*C << '.' << std::endl;
+		return  1;
+	}
+
+	// All frames back to back
+	hls::stream<TV>  src;
+	for(unsigned  f = 0; f < NF; f++)  feed(src, f);
+	unsigned  errors = run(src, ref, "Frames");
+
+#if FINN_CSIM_RESET
+	// Mid-stream resets: part of a frame (after 1, about half and all but one
+	// input beat), reset, then a full frame
+	unsigned  f = NF;
+	for(unsigned const  cut : { 1u, IN/2 + 1, IN - 1 }) {
+		hls::stream<TV>  dst;
+		feed(src, f++, cut);
+		for(unsigned  timeout = 0; timeout < 100; ) {	// until the output stays quiet
+			crop_top(src, dst);
+			timeout = dst.empty()? timeout+1 : 0;
+			while(!dst.empty())  dst.read();
+		}
+		crop_top_reset();
+		while(!src.empty())  src.read();	// the upstream is reset as well
+
+		feed(src, f);
+		errors += run(src, reference(f++, 1), "Frame after a reset " + std::to_string(cut) + " beats into a frame");
+	}
+#endif
 
 	if(errors == 0) {
-		std::cout << "Test passed: " << beats << " beats verified (cfg " << CROP_CFG << ", type " << CROP_TYPE << ")." << std::endl;
+		std::cout << "Test passed: " << ref.size()/SIMD << " beats, then mid-stream resets (cfg " << CROP_CFG << ", type " << CROP_TYPE << ")." << std::endl;
 	}
 	return  errors;
 }
