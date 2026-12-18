@@ -7,3 +7,5 @@
 #############################################################################
 
 read_sv	binopi.sv
+setup_tb	binopi_tb
+require_result
