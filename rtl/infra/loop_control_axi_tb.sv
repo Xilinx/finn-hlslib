@@ -14,7 +14,9 @@
  ***************************************************************************/
 
 module loop_control_axi_tb #(
-	bit  HAS_BASE_ADDRESS = 1
+	bit  HAS_BASE_ADDRESS = 1,
+	bit  HIGH_OFFSET = 0,
+	logic [63:0]  ADDRESS_OFFSET = HIGH_OFFSET? 64'h1_0000_1000 : 64'h1000
 );
 	localparam int unsigned  ILEN_BITS = 16;
 	localparam int unsigned  OLEN_BITS = 16;
@@ -23,6 +25,13 @@ module loop_control_axi_tb #(
 	localparam int unsigned  DATA_BITS = 256;
 	localparam int unsigned  CYCLES = 20000;
 	localparam int unsigned  MIN_BEATS = 100;
+
+	initial begin
+		if(HIGH_OFFSET) begin
+			assert(ADDRESS_OFFSET == 64'h1_0000_1000) else
+				$fatal(1, "High-offset case must use the full 64-bit address.");
+		end
+	end
 
 	// Global Control
 	logic  clk = 0;
@@ -91,7 +100,7 @@ module loop_control_axi_tb #(
 	logic [4:0]  MmRnd;
 
 	// Reference: the core
-	loop_control #(.FM_ELEMS(8), .N_LAYERS(2), .ELEM_BITS(8), .ILEN_BITS(ILEN_BITS), .OLEN_BITS(OLEN_BITS), .IDX_BITS(IDX_BITS), .ADDR_BITS(ADDR_BITS), .DATA_BITS(DATA_BITS), .LEN_BITS(32), .N_OUTSTANDING_DMAS(4), .ADDRESS_OFFSET(64'h1000)) golden (
+	loop_control #(.FM_ELEMS(8), .N_LAYERS(2), .ELEM_BITS(8), .ILEN_BITS(ILEN_BITS), .OLEN_BITS(OLEN_BITS), .IDX_BITS(IDX_BITS), .ADDR_BITS(ADDR_BITS), .DATA_BITS(DATA_BITS), .LEN_BITS(32), .N_OUTSTANDING_DMAS(4), .ADDRESS_OFFSET(ADDRESS_OFFSET)) golden (
 		.aclk(clk), .aresetn(!rst),
 		.m_axis_core_tvalid(ref_m_axis_core_in_tvalid), .m_axis_core_tready(m_axis_core_in_tready),
 		.m_axis_core_tdata(ref_m_axis_core_in_tdata),
@@ -144,7 +153,7 @@ module loop_control_axi_tb #(
 	);
 
 	// DUT: the canonical top
-	loop_control_axi #(.FM_ELEMS(8), .N_LAYERS(2), .ELEM_BITS(8), .ILEN_BITS(ILEN_BITS), .OLEN_BITS(OLEN_BITS), .IDX_BITS(IDX_BITS), .ADDR_BITS(ADDR_BITS), .DATA_BITS(DATA_BITS), .LEN_BITS(32), .N_OUTSTANDING_DMAS(4), .ADDRESS_OFFSET(64'h1000), .HAS_BASE_ADDRESS(HAS_BASE_ADDRESS)) dut (
+	loop_control_axi #(.FM_ELEMS(8), .N_LAYERS(2), .ELEM_BITS(8), .ILEN_BITS(ILEN_BITS), .OLEN_BITS(OLEN_BITS), .IDX_BITS(IDX_BITS), .ADDR_BITS(ADDR_BITS), .DATA_BITS(DATA_BITS), .LEN_BITS(32), .N_OUTSTANDING_DMAS(4), .ADDRESS_OFFSET(ADDRESS_OFFSET), .HAS_BASE_ADDRESS(HAS_BASE_ADDRESS)) dut (
 		.ap_clk(clk), .ap_rst_n(!rst),
 		.m_axis_core_in_tvalid(dut_m_axis_core_in_tvalid), .m_axis_core_in_tready,
 		.m_axis_core_in_tdata(dut_m_axis_core_in_tdata),
@@ -234,7 +243,10 @@ module loop_control_axi_tb #(
 		end
 		if(rst)  m_axis_output_tready <= 0;
 		else  m_axis_output_tready <= ($urandom()%4 < 3);
-		if(rst)  foreach(base_address[j])  base_address[j] <= $urandom()%2;
+		if(rst) begin
+			if(HIGH_OFFSET)  base_address <= 64'h2_ffff_f800;
+			else  foreach(base_address[j])  base_address[j] <= $urandom()%2;
+		end
 		foreach(MmRnd[j])  MmRnd[j] <= ($urandom()%4 != 0);
 	end
 
@@ -245,8 +257,25 @@ module loop_control_axi_tb #(
 	int unsigned  Beats = 0;
 	int unsigned  Reads = 0;
 	int unsigned  Writes = 0;
+	int unsigned  ComparedCycles = 0;
+	int unsigned  AddressChecks = 0;
 	always_ff @(posedge clk) begin
 		if(!rst) begin
+			ComparedCycles <= ComparedCycles + 1;
+			// Eight 8-bit elements occupy one 32-byte DMA beat. Four slots
+			// rotate in order; this oracle uses only accepted bus transactions.
+			begin
+				automatic logic [ADDR_BITS-1:0]  base = HAS_BASE_ADDRESS? base_address : '0;
+				if(dut_m_axi_intermediate_frame_ARVALID && dut_m_axi_intermediate_frame_ARREADY) begin
+					assert(dut.m_axi_intermediate_frame_ARADDR === base + ADDRESS_OFFSET + 64'(32*(Reads%4))) else
+						$fatal(1, "Read address #%0d is %0h instead of %0h.", Reads, dut.m_axi_intermediate_frame_ARADDR, base + ADDRESS_OFFSET + 64'(32*(Reads%4)));
+				end
+				if(dut_m_axi_intermediate_frame_AWVALID && dut_m_axi_intermediate_frame_AWREADY) begin
+					assert(dut.m_axi_intermediate_frame_AWADDR === base + ADDRESS_OFFSET + 64'(32*(Writes%4))) else
+						$fatal(1, "Write address #%0d is %0h instead of %0h.", Writes, dut.m_axi_intermediate_frame_AWADDR, base + ADDRESS_OFFSET + 64'(32*(Writes%4)));
+				end
+				AddressChecks <= AddressChecks + int'(dut_m_axi_intermediate_frame_ARVALID && dut_m_axi_intermediate_frame_ARREADY) + int'(dut_m_axi_intermediate_frame_AWVALID && dut_m_axi_intermediate_frame_AWREADY);
+			end
 			if(ref_out !== dut_out) begin
 				if(Errors < 10)  $error("Mismatch: core %0h, top %0h", ref_out, dut_out);
 				Errors <= Errors + 1;
@@ -260,7 +289,8 @@ module loop_control_axi_tb #(
 	initial begin
 		@(negedge rst);
 		repeat(CYCLES) @(posedge clk);
-		if((Errors == 0) && (Beats >= MIN_BEATS) && (Reads > 0) && (Writes > 0))  $display("RESULT PASS beats=%0d reads=%0d writes=%0d", Beats, Reads, Writes);
+		@(negedge clk);
+		if((Errors == 0) && (Beats >= MIN_BEATS) && (Reads > 0) && (Writes > 0) && (ComparedCycles == CYCLES) && (AddressChecks == Reads + Writes))  $display("RESULT PASS top=loop_control_axi_tb stage=sim has_base=%0d base=%0h high_offset=%0d offset=%0h cycles=%0d beats=%0d reads=%0d writes=%0d address_checks=%0d", HAS_BASE_ADDRESS, base_address, HIGH_OFFSET, ADDRESS_OFFSET, ComparedCycles, Beats, Reads, Writes, AddressChecks);
 		else  $display("RESULT FAIL errors=%0d beats=%0d reads=%0d writes=%0d", Errors, Beats, Reads, Writes);
 		$finish;
 	end
