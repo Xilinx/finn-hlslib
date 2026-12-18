@@ -6,7 +6,7 @@
  * @author	Thomas B. Preußer <thomas.preusser@amd.com>
  *
  * @description
- *  HLS counterpart of finn-rtllib/window/hdl/window.sv. Takes a padded
+ *  HLS counterpart of rtl/shape/window.sv. Takes a padded
  *  feature map as a stream of beats, each carrying SIMD elements of one
  *  channel fold of one pixel, in (H, W, CF) order with the channel fold
  *  fastest, frames back to back. Every input pixel is stored once and read
@@ -73,7 +73,7 @@ namespace finn {
 enum class window_select_e { AUTO, MUX, SHIFT };
 
 /**
- * Storage of the row buffers, named and selected as by finn-rtllib's delay:
+ * Storage of the row buffers, named and selected as by rtl/infra/delay_line.sv:
  *  - SHIFT:       a shift register, which synthesis maps to SRLs;
  *  - DISTRIBUTED: a LUTRAM ring;
  *  - BLOCK:       a BRAM ring.

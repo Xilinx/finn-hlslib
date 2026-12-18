@@ -12,7 +12,7 @@
  * @description
  *	PE dot products of SIMD products w[pe][i] * a[i], accumulated until
  *	`last`, each by one compressor tree that sums the bit products of all
- *	SIMD multiplications (compress_core.sv). The schedule comes from the
+ *	SIMD multiplications (compressor.sv). The schedule comes from the
  *	cache read by compress_dotp.vhdl (finn.util.compressor_dotp): radix 2
  *	feeds the operand bits of every bit product (mul_comp_map) to the
  *	gate-absorbing first layer, radix-4 Booth the partial products of

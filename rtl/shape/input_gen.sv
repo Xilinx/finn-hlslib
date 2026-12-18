@@ -43,9 +43,9 @@
  *  read pipeline must run freely, so reads are issued against credits into
  *  a small queue behind it.
  *
- *  Used by the DotProd composition (finn-rtllib/dotp/hdl/dotprod.sv: the
+ *  Used by the DotProd composition (rtl/linalg/dotprod.sv: the
  *  read nest, the TH replay and the output reordering), the RTL eltwise core
- *  (constant replay) and Where (finn-rtllib/where), all with B = I = 1;
+ *  (constant replay) and Where (rtl/shape/where.sv), all with B = I = 1;
  *  the buffer sizing is mirrored in Python by
  *  finn.util.input_gen.input_gen_buffer_depth().
  *****************************************************************************/

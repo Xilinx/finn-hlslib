@@ -29,7 +29,7 @@ package dotp_pkg;
 	endfunction : p_width
 
 	// Device family of the fabric beside a DSP slice version, the FAMILY of the
-	// compressor trees (finn-rtllib/arith/schedule_core.vhdl): 7-series
+	// compressor trees (rtl/arith/schedule_core.vhdl): 7-series
 	// (CARRY4) with DSP48E1, UltraScale(+) (CARRY8) with DSP48E2, Versal
 	// (LOOKAHEAD8) with DSP58.
 	function int unsigned fabric_family(input int unsigned  ver);

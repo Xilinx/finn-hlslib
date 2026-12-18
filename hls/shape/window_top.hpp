@@ -6,7 +6,7 @@
  * @author	Thomas B. Preußer <thomas.preusser@amd.com>
  *
  * @description
- *  Configurations 0 to 16 are those of finn-rtllib/window/tb/window_tb.sv,
+ *  Configurations 0 to 16 are those of rtl/shape/window_tb.sv,
  *  17 and 18 the geometries of the RTL resource comparison. WINDOW_CFG
  *  selects the configuration of the synthesis top, WINDOW_SELECT and
  *  WINDOW_RAM_STYLE its tap selection and row buffer storage.

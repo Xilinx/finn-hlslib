@@ -7,7 +7,7 @@
  *
  * @description
  *	A binary adder tree, or with COMPRESSOR a compressor tree
- *	(finn-rtllib/arith/add_multi_comp.vhdl) on the carry-chain primitives of
+ *	(rtl/arith/add_multi_comp.vhdl) on the carry-chain primitives of
  *	FAMILY, whose schedule is read from the cache index CACHE (computed at
  *	elaboration if CACHE is empty or lacks the configuration, see
  *	finn.util.compressor_sched). Both have a latency of DEPTH cycles.

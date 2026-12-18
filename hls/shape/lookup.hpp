@@ -49,7 +49,7 @@ namespace finn {
  * Lookup from external memory as a kernel object: streams the EmbeddingSize
  * memory words of each input index from mem, counting the out-of-bounds
  * inputs (mapped to index 0). The counters are the state the reset clears
- * (rst); the top resets it by FINN_RESET (finn-hlslib utils.hpp) before
+ * (rst); the top resets it by FINN_RESET (utils.hpp) before
  * Vitis HLS 2025.2.
  */
 template <
