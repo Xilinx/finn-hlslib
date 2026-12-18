@@ -114,7 +114,7 @@ The canonical tops of the modules FINN instantiates:
 | `nonlin/requant(f)_axi` | `nonlin/requant(f)_axi` | `s_axis`, `m_axis` | unnamed; byte-aligned widths |
 | `nonlin/requant(f)_axi_decoupled` | `nonlin/requant(f)_axi_decoupled` | `s_axis`, `s_params`, `m_axis` | unnamed, `s_params_t*`; byte-aligned widths |
 | `nonlin/softmaxf` | `nonlin/softmaxf_axi` | `s_axis_input`, `m_axis_output` | with int_to_fp32 lanes unless `FP32_PASSTHROUGH` |
-| `infra/stream_tap` | `infra/stream_tap_axi` | `s_axis_input`, `m_axis_output`, `m_axis_tap` | |
+| `infra/stream_tap` | `infra/stream_tap_axi` | `s_axis_input`, `m_axis_output`, `m_axis_tap` | `TAP_WIDTH` zero-extends the tap; defaults to `DATA_WIDTH` |
 | `nonlin/thresholding_axi` | `nonlin/thresholding_axi` | `s_axis_set`, `s_axis`, `m_axis` | unnamed data streams; byte-aligned widths |
 | `shape/where` | `shape/where_axi` | `s_axis_cond`, `s_axis_x`, `s_axis_y`, `m_axis_output` | |
 

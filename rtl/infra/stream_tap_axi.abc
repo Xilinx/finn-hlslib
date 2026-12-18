@@ -10,3 +10,7 @@ import	stream_tap
 read_sv	stream_tap_axi.sv
 setup_tb	stream_tap_axi_tb
 require_result
+
+config	same	{TAP_WIDTH=9}
+config	wide	{TAP_WIDTH=16}
+config	default	{TAP_WIDTH=9 DEFAULT_TAP_WIDTH=1}
