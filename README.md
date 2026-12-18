@@ -188,6 +188,19 @@ take effect. Part precedence: target `:<part>`, then configuration, then `part`,
 lists a module's sources, its dependencies' first, as `abc.tcl` adds them. Tools that build
 IPs from the library (the FINN compiler) use it for their file lists.
 
+The hierarchy pin regression for `clk2x_gate` runs as a standalone Vivado
+block-design test. From the repository root, with Vivado on `PATH`:
+
+```bash
+mkdir -p build/clk2x_gate
+(cd build/clk2x_gate && vivado -mode batch -source ../../rtl/infra/clk2x_gate_test.tcl)
+```
+
+It checks 32-bit streams through one and two hierarchy levels and refuses an
+unconnected hierarchy pin. Its last line is `RESULT PASS` or `RESULT FAIL`.
+The command can be rerun in the same directory; it replaces the test project.
+This standalone regression is not run by `rtl/run_tests.sh` or the Jenkins CI job.
+
 ### HLS: the HBC flow
 
 `hls/run_tests.sh` discovers the `.hbc` files and runs their tests in parallel (up to

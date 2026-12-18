@@ -140,6 +140,42 @@ proc clk2x_gen_create {f_mhz json_file} {
         [dict get $p FIN_MAX]] MHz)"
 }
 
+# The interface pin of a cell, not a hierarchy, that intf_pin stands for:
+# intf_pin itself on a cell that is not a hierarchy, else, through every level of
+# hierarchy, the one pin of a cell inside that the hierarchy pin connects to. A
+# hierarchy pin connected to no such pin, or to several, is an error: its signals'
+# widths would not be known.
+proc clk2x_leaf_pin {intf_pin} {
+    set pin $intf_pin
+    while 1 {
+        set cell [get_bd_cells -quiet [file dirname [get_property PATH $pin]]]
+        if {$cell eq "" || [get_property TYPE $cell] ne "hier"} {
+            return $pin
+        }
+        set below "[get_property PATH $cell]/"
+        set inner [list]
+        foreach net [get_bd_intf_nets -quiet -boundary_type lower -of_objects $pin] {
+            foreach other [get_bd_intf_pins -quiet -of_objects $net] {
+                set path [get_property PATH $other]
+                # a pin of a cell inside the hierarchy, not one of the hierarchy's own
+                if {[string first $below $path] == 0
+                    && [string first / [string range $path [string length $below] end]] >= 0} {
+                    lappend inner $other
+                }
+            }
+        }
+        # a hierarchy pin states no widths: with no cell behind it, none can be known
+        if {[llength $inner] == 0} {
+            error "clk2x_gate: $intf_pin connects to no cell pin inside its hierarchy,\
+                so the widths of its signals are not known"
+        }
+        if {[llength $inner] > 1} {
+            error "clk2x_gate: $intf_pin connects to [llength $inner] pins inside its hierarchy, not one"
+        }
+        set pin [lindex $inner 0]
+    }
+}
+
 # Makes the interface pin intf_pin of a block design cell external as port_name
 # through a gate that blocks its handshakes while the design reset
 # clk2x_domain/rst_n is asserted: every VALID and READY signal is ANDed with
@@ -160,6 +196,9 @@ proc clk2x_gen_create {f_mhz json_file} {
 #
 # A gate ends the address path of the block design: an AXI-MM master's
 # external segment is <gate>/outer/SEG_<port_name>_Reg.
+#
+# Hierarchy pins have no signal widths. Follow their internal connection to
+# one leaf cell interface, through every level, to size the gate signals.
 proc clk2x_gate {intf_pin port_name src_dir} {
     set vlnv [string map {_rtl: :} [get_property VLNV $intf_pin]]
     set mode [string tolower [get_property MODE $intf_pin]]
@@ -168,7 +207,7 @@ proc clk2x_gate {intf_pin port_name src_dir} {
     set ports [list]
     set assigns [list]
     set logicals [list]
-    foreach pin [get_bd_pins -of_objects $intf_pin] {
+    foreach pin [get_bd_pins -of_objects [clk2x_leaf_pin $intf_pin]] {
         # the logical name is the suffix of the physical one: m_axi_gmem_AWADDR, in0_V_TDATA
         set logical [string toupper [lindex [split [get_property NAME $pin] _] end]]
         if {[lsearch -exact $logicals $logical] >= 0} {
