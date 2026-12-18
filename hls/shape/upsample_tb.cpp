@@ -29,6 +29,7 @@ static unsigned source(unsigned const  o, unsigned const  x, unsigned const  y) 
 
 // Input beats of frame f, the first n of them
 constexpr unsigned  IN = HI*WI*C/SIMD;	// input beats per frame
+constexpr unsigned  OUT = HO*WO*C/SIMD;	// output beats per frame
 static void feed(hls::stream<TV> &src, unsigned const  f, unsigned const  n = IN) {
 	for(unsigned  b = 0; b < n; b++) {
 		TV  x;
@@ -58,10 +59,31 @@ static unsigned run(hls::stream<TV> &src, std::vector<ap_uint<EW>> const &ref, s
 	unsigned  beats = 0;
 	unsigned  errors = 0;
 	unsigned  timeout = 0;
+	unsigned  calls = 0;	// calls of the top, one per cycle of the free-running RTL
+	unsigned  last = 0;	// call of the previous beat
+	unsigned  spacings = 0;	// beats checked to follow their predecessor
+	unsigned  stalls = 0;
 	while(timeout < 100) {
 		upsample_top(src, dst);
+		calls++;
 		if(dst.empty())  timeout++;
 		else {
+#if FINN_CSIM_RESET
+			// The top is the C model (in co-simulation, the calls only carry
+			// the RTL's transactions): with all input available, each beat from
+			// the first of the second frame on follows its predecessor in the
+			// next call, as the RTL emits one beat per cycle
+			if(beats >= OUT) {
+				spacings++;
+				if(calls - last != 1) {
+					std::cerr
+						<< phase << ": beat " << beats << " " << calls - last
+						<< " calls after its predecessor instead of 1." << std::endl;
+					stalls++;
+				}
+			}
+			last = calls;
+#endif
 			TV const  y = dst.read();
 			for(unsigned  i = 0; i < SIMD; i++) {
 				unsigned const  k = beats*SIMD + i;
@@ -87,10 +109,16 @@ static unsigned run(hls::stream<TV> &src, std::vector<ap_uint<EW>> const &ref, s
 		std::cerr << phase << ": input not consumed." << std::endl;
 		errors++;
 	}
-	return  errors;
+	std::cout
+		<< phase << ": " << beats << " beats of " << ref.size()/SIMD << " compared, "
+		<< spacings << " spacings checked, " << stalls << " stalls." << std::endl;
+	return  errors + stalls;
 }
 
 int main() {
+	std::cout
+		<< "Configuration " << UPSAMPLE_CFG << ", type " << UPSAMPLE_TYPE << ": " << HI << 'x' << WI << " to "
+		<< HO << 'x' << WO << ", CF=" << CF << ", SIMD=" << SIMD << ", beat " << TV::width << " bits." << std::endl;
 
 	// All frames back to back
 	hls::stream<TV>  src;

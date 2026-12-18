@@ -64,6 +64,31 @@ constexpr unsigned  HO = 7;
 constexpr unsigned  WO = 7;
 constexpr unsigned  CF = 1;
 constexpr unsigned  SIMD = 2;
+#elif UPSAMPLE_CFG == 5
+// 2D identity: all dimensions copied, a one-word buffer
+constexpr unsigned  HI = 2;
+constexpr unsigned  WI = 3;
+constexpr unsigned  HO = 2;
+constexpr unsigned  WO = 3;
+constexpr unsigned  CF = 1;
+constexpr unsigned  SIMD = 1;
+#elif UPSAMPLE_CFG == 6
+// 1D sequence of two pixels, factor 2: a two-word buffer
+constexpr unsigned  HI = 1;
+constexpr unsigned  WI = 2;
+constexpr unsigned  HO = 1;
+constexpr unsigned  WO = 4;
+constexpr unsigned  CF = 1;
+constexpr unsigned  SIMD = 1;
+#elif UPSAMPLE_CFG == 7
+// 2D, a single pixel of all channels broadcast 1:2 in both dimensions: a
+// one-word buffer
+constexpr unsigned  HI = 1;
+constexpr unsigned  WI = 1;
+constexpr unsigned  HO = 2;
+constexpr unsigned  WO = 2;
+constexpr unsigned  CF = 1;
+constexpr unsigned  SIMD = 4;
 #else
 # error "Unknown UPSAMPLE_CFG."
 #endif
