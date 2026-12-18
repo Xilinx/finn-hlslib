@@ -80,14 +80,8 @@ module axilite #(
 	uwire  clr_wr;
 	uwire  snk_re;
 	always_ff @(posedge aclk) begin
-		if(rst || clr_rd) begin
-			RAddr <= '{ vld: 0, val: 'x };
-			RLock <= 0;
-		end
-		else begin
-			if(!RAddr.vld)  RAddr <= '{ vld: arvalid, val: araddr >> BSEL_BITS };
-			if(snk_re)      RLock <= 1;
-		end
+		if(rst || clr_rd)    RAddr <= '{ vld: 0, val: 'x };
+		else if(!RAddr.vld)  RAddr <= '{ vld: arvalid, val: araddr >> BSEL_BITS };
 	end
 	always_ff @(posedge aclk) begin
 		if(rst || clr_wr) begin
@@ -124,6 +118,12 @@ module axilite #(
 	// Read
 	uwire  src_ack;
 	uwire [DATA_WIDTH-1:0]  src_data;
+	// Hold the read lock until its reply arrives, even after the address was
+	// released. The reply buffer then blocks further reads until it is taken.
+	always_ff @(posedge aclk) begin
+		if(rst || src_ack)  RLock <= 0;
+		else if(snk_re)     RLock <= 1;
+	end
 	always_ff @(posedge aclk) begin
 		if(rst)           RData <= '{ vld: 0, val: 'x };
 		else if(src_ack)  RData <= '{ vld: 1, val: src_data };
@@ -178,29 +178,35 @@ module axilite #(
 		for(genvar  i = 0; i < FOLD; i++)  assign  sel_fold[i] = (ofs_fold == i);
 
 		// Command Issue
+		// A read of word 0 fetches the whole IP word, and the reply of all
+		// its words is taken from that sample. Writes, which may be accepted
+		// while the IP read is pending, must not move the read's word select
+		// RSel, so only reads set it.
 		logic  IpEn =  0;
 		logic  IpWe = 'x;
-		logic [ADDR_WIDTH-BSEL_BITS-1:0]  IpAddr = 'x;
+		logic [IP_ADDR_WIDTH-1:0]  IpAddr = 'x;
+		logic [WSEL_BITS    -1:0]  RSel   = 'x;
 		logic [FOLD-1:0][DATA_WIDTH-1:0]  IpWData = 'x;
 		always_ff @(posedge aclk) begin
 			if(rst) begin
 				IpEn <=  0;
 				IpWe <= 'x;
 				IpAddr <= 'x;
+				RSel   <= 'x;
 				IpWData <= 'x;
 			end
 			else begin
 				IpEn <= (snk_we && sel_fold[FOLD-1]) || (snk_re && sel_fold[0]);
 				IpWe <= snk_we;
-				if(snk_we || snk_re)  IpAddr <= snk_addr;
+				if(snk_we || snk_re)  IpAddr <= snk_addr >> WSEL_BITS;
+				if(snk_re)  RSel <= ofs_fold;
 				if(snk_we)  foreach(sel_fold[i])  if(sel_fold[i])  IpWData[i] <= snk_data;
 			end
 		end
 		assign	ip_en = IpEn;
 		assign	ip_wen = IpWe;
 		assign	ip_wdata = IpWData;
-		if(IP_ADDR_WIDTH0 == 0)  assign  ip_addr = 0;
-		else  assign  ip_addr = IpAddr[$left(IpAddr):WSEL_BITS];
+		assign	ip_addr = IP_ADDR_WIDTH0? IpAddr : 0;
 
 		// Reply Capture
 		logic  IpRAck = 0;
@@ -216,7 +222,7 @@ module axilite #(
 			end
 		end
 		assign	src_ack = IpRAck;
-		assign	src_data = IpAddr[WSEL_BITS-1:0] < FOLD? IpRData[IpAddr[WSEL_BITS-1:0]] : '0;
+		assign	src_data = RSel < FOLD? IpRData[RSel] : '0;
 		assign	clr_rd = src_ack;
 
 	end : genFold
