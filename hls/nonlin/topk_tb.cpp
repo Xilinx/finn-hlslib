@@ -70,5 +70,42 @@ int main() {
 		std::cerr << "ERROR: Timed out waiting for outputs." << std::endl;
 		return  1;
 	}
+
+#if FINN_CSIM_RESET
+	// Mid-stream resets: in the capture (after the first input word) and in
+	// the emission (after the first output), then a full vector
+	for(unsigned const  cut : { 1u, N/PE }) {
+		for(unsigned  f = 0; f < cut*PE; f += PE)  src.write(idat.slice<PE>(f));
+		for(unsigned  timeout = 0; timeout < 200; timeout++) {
+			Testbench_topk(src, dst);
+			if(!dst.empty())  break;
+		}
+		while(!dst.empty())  dst.read();
+		Testbench_topk_reset();
+
+		for(unsigned  f = 0; f < N; f += PE)  src.write(idat.slice<PE>(f));
+		unsigned  k = 0;
+		for(unsigned  timeout = 0; timeout < 200; ) {
+			Testbench_topk(src, dst);
+			if(dst.empty()) {
+				timeout++;
+				continue;
+			}
+			timeout = 0;
+			TO const  actual = dst.read()[0];
+			if((k >= K) || (actual != TO(oref[k]))) {
+				std::cout << "ERROR: after a reset " << (cut*PE < N? "in the capture" : "in the emission")
+					<< ", output " << k << " is " << actual << std::endl;
+				err_cnt++;
+			}
+			k++;
+		}
+		if(k != K) {
+			std::cout << "ERROR: " << k << " outputs after a reset instead of " << K << '.' << std::endl;
+			err_cnt++;
+		}
+	}
+	std::cout << "Mid-stream resets: " << err_cnt << " errors." << std::endl;
+#endif
 	return  err_cnt? 1 : 0;
 }

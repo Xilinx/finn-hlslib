@@ -20,4 +20,9 @@ void Testbench_dwc(
 	hls::stream<tensor<T, N1>> &out
 );
 
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel object of the top (finn::reset_csim)
+void Testbench_dwc_reset();
+#endif
+
 #endif

@@ -98,4 +98,9 @@ void crop_top(
 	hls::stream<TV> &out0_V
 );
 
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel object of the top (finn::reset_csim)
+void crop_top_reset();
+#endif
+
 #endif

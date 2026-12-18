@@ -34,3 +34,7 @@ void lookup_ext_top(
 FINN_RESET(lookup_ext)
 	lookup_ext.execute(in0_V, out0_V, mem, size, oob_count, oob_irq);
 }
+
+#ifndef __SYNTHESIS__
+void lookup_ext_top_reset() { finn::reset_csim(lookup_ext); }
+#endif

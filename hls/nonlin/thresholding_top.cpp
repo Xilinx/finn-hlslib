@@ -42,3 +42,7 @@ FINN_RESET(thresh)
 #endif
 	);
 }
+
+#ifndef __SYNTHESIS__
+void thresholding_top_reset() { finn::reset_csim(thresh); }
+#endif

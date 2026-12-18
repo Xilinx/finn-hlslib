@@ -40,11 +40,11 @@ namespace {
 		);
 	}
 
-	/** Process NIN inputs against the thresholds of phase p, each of a random set. */
-	void process(unsigned const  p) {
+	/** Process nin inputs against the thresholds of phase p, each of a random set. */
+	void process(unsigned const  p, unsigned const  nin = NIN) {
 		// Stimuli: random values, range edges, and thresholds with their neighbors
-		std::vector<std::array<TO, PE>>  expected(NIN);
-		for(unsigned  i = 0; i < NIN; i++) {
+		std::vector<std::array<TO, PE>>  expected(nin);
+		for(unsigned  i = 0; i < nin; i++) {
 			unsigned const  cf = i % CF;
 			unsigned const  set = SETS > 1? gen() % SETS : 0;
 #if THRESHOLDING_SEL
@@ -77,9 +77,9 @@ namespace {
 		}
 
 		// One kernel invocation per input
-		for(unsigned  i = 0; i < NIN; i++)  top();
+		for(unsigned  i = 0; i < nin; i++)  top();
 
-		for(unsigned  i = 0; i < NIN; i++) {
+		for(unsigned  i = 0; i < nin; i++) {
 			auto const  y = dst.read();
 			for(unsigned  pe = 0; pe < PE; pe++) {
 				TO const  got = y[pe];
@@ -167,12 +167,26 @@ int main() {
 	write(2, 1);
 	process(2);
 	readback(2);
+	unsigned const  last = 2;	// the phase of the current thresholds
+#else
+	unsigned const  last = 0;
+#endif
+
+#if FINN_CSIM_RESET
+	// Mid-stream resets: part of the inputs, in the middle of the channel
+	// folds, then a reset and all inputs from channel fold 0
+	static_assert(CF > 2, "A reset in the middle of the channel folds needs CF > 2.");
+	for(unsigned const  cut : { 1u, CF/2 + 1, NIN - 1 }) {
+		process(last, cut);
+		thresholding_top_reset();
+		process(last);
+	}
 #endif
 
 	if(errors) {
 		std::cout << errors << " errors detected." << std::endl;
 		return  1;
 	}
-	std::cout << "Test passed. " << PHASES << " phase(s) of " << NIN << " inputs verified (N=" << N << ", C=" << C << ", PE=" << PE << ", SETS=" << SETS << ")." << std::endl;
+	std::cout << "Test passed. " << PHASES << " phase(s) of " << NIN << " inputs and mid-stream resets verified (N=" << N << ", C=" << C << ", PE=" << PE << ", SETS=" << SETS << ")." << std::endl;
 	return  0;
 }

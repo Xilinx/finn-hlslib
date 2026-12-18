@@ -6,7 +6,7 @@
  * @author	Thomas B. Preußer <thomas.preusser@amd.com>
  *
  * @description
- *  Configurations 0 to 16 are those of finn-rtllib/window/tb/window_tb.sv,
+ *  Configurations 0 to 16 are those of rtl/shape/window_tb.sv,
  *  17 and 18 the geometries of the RTL resource comparison. WINDOW_CFG
  *  selects the configuration of the synthesis top, WINDOW_SELECT and
  *  WINDOW_RAM_STYLE its tap selection and row buffer storage.
@@ -64,6 +64,14 @@ struct window_geom {
 FINN_RESET(window_object<kernel_t>)
 		window_object<kernel_t>.execute(src, dst);
 	}
+#ifndef __SYNTHESIS__
+	// C simulation: reset the kernel object (finn::reset_csim)
+	template<window_select_e  SELECT = window_select_e::AUTO, window_ram_e  RAM_STYLE = window_ram_e::AUTO>
+	static void reset() {
+		using  kernel_t = finn::Window<elem_t, SIMD, H, W, CF, KH, KW, SH, SW, DH, DW, L, G, NF, SELECT, RAM_STYLE>;
+		finn::reset_csim(window_object<kernel_t>);
+	}
+#endif
 };
 
 template<unsigned  ID>
@@ -98,5 +106,10 @@ void window_top(
 	hls::stream<top_cfg::in_t> &src,
 	hls::stream<top_cfg::out_t> &dst
 );
+
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel object of the top (finn::reset_csim)
+void window_top_reset();
+#endif
 
 #endif

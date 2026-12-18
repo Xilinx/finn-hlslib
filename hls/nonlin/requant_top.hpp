@@ -28,4 +28,9 @@ void Testbench_requant(
 	hls::stream<tensor<TO, PE>> &out
 );
 
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel object of the top (finn::reset_csim)
+void Testbench_requant_reset();
+#endif
+
 #endif

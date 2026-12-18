@@ -21,3 +21,7 @@ void pad_top(
 FINN_RESET(padding)
 	padding.execute(src, dst);
 }
+
+#ifndef __SYNTHESIS__
+void pad_top_reset() { finn::reset_csim(padding); }
+#endif

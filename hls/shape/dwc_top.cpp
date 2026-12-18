@@ -26,3 +26,8 @@ FINN_RESET(narrow)
 	pass.execute(s1, s2);
 	narrow.execute(s2, out);
 }
+
+#ifndef __SYNTHESIS__
+// The streams s1 and s2 must be empty, as they are after idle invocations
+void Testbench_dwc_reset() { finn::reset_csim(widen); finn::reset_csim(pass); finn::reset_csim(narrow); }
+#endif

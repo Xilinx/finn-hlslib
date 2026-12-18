@@ -9,7 +9,7 @@
 package compressor_pkg;
 
 	//==========================================================================================================
-	// Schedule tag encoding of the interpreter (compress_core.sv, where the values
+	// Schedule tag encoding of the interpreter (compressor.sv, where the values
 	// drive the schedule `case`), mirrored by the TAG constants of the producers
 	// schedule_core.vhdl and finn.util.compressor_sched.
 

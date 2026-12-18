@@ -37,3 +37,7 @@ FINN_RESET(cropping)
 	cropping.execute(src0, dst0);
 	move_out.execute(dst0, out0_V);
 }
+
+#ifndef __SYNTHESIS__
+void crop_top_reset() { finn::reset_csim(cropping); }
+#endif

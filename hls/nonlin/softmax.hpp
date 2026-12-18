@@ -116,6 +116,16 @@ class SoftMax {
 			}  div;
 		}  rst;
 
+#ifndef __SYNTHESIS__
+		// C simulation of a reset (finn::reset_csim): empty the internal streams
+		void clear_streams() {
+			drain(max2exp_dat);
+			drain(max2exp_max);
+			drain(exp2div_dat);
+			drain(exp2div_sum);
+		}
+#endif
+
 
 	private:
 

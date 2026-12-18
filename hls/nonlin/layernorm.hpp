@@ -183,6 +183,18 @@ public:
 		detail::layernorm::norm_state<NN>  norm1;
 	}  rst;
 
+#ifndef __SYNTHESIS__
+	// C simulation of a reset (finn::reset_csim): empty the internal streams
+	void clear_streams() {
+		drain(bypass0);
+		drain(sum0);
+		drain(norm0);
+		drain(bypass1);
+		drain(sum1);
+		drain(coeff1);
+	}
+#endif
+
 	void execute(
 		hls::stream<tensor<TI, SIMD>> &src,
 		hls::stream<tensor<TO, SIMD>> &dst,

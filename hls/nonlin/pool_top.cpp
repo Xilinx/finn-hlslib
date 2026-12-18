@@ -31,3 +31,8 @@ FINN_RESET(pooling)
 	windows.execute(src, feed);
 	pooling.execute(feed, dst);
 }
+
+#ifndef __SYNTHESIS__
+// The stream feed must be empty, as it is after idle invocations
+void pool_top_reset() { finn::reset_csim(windows); finn::reset_csim(pooling); }
+#endif

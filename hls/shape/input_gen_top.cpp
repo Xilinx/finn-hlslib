@@ -39,3 +39,8 @@ void input_gen_scatter_top(
 FINN_RESET(scatter::gen)
 	scatter::gen.execute(src, dst);
 }
+
+#ifndef __SYNTHESIS__
+void input_gen_top_reset()         { finn::reset_csim(top::gen); }
+void input_gen_scatter_top_reset() { finn::reset_csim(scatter::gen); }
+#endif

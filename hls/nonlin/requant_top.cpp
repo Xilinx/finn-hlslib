@@ -37,3 +37,7 @@ void Testbench_requant(
 FINN_RESET(requant)
 	requant.execute(in, out, rq_params);
 }
+
+#ifndef __SYNTHESIS__
+void Testbench_requant_reset() { finn::reset_csim(requant); }
+#endif

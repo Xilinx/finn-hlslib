@@ -18,3 +18,7 @@ void window_top(
 #pragma HLS dataflow disable_start_propagation
 	top_cfg::run<TOP_SELECT, TOP_RAM_STYLE>(src, dst);
 }
+
+#ifndef __SYNTHESIS__
+void window_top_reset() { top_cfg::reset<TOP_SELECT, TOP_RAM_STYLE>(); }
+#endif

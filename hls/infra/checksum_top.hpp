@@ -43,4 +43,10 @@ void Testbench_Checksum_Wide(
 	ap_uint<1>      drain
 );
 
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel objects of the tops (finn::reset_csim)
+void Testbench_Checksum_reset();
+void Testbench_Checksum_Wide_reset();
+#endif
+
 #endif

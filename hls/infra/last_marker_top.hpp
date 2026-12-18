@@ -23,4 +23,9 @@ void last_marker_out_top(hls::stream<data_t> &src, hls::stream<axi_t> &dst);
 /** Strips the sideband (finn::TLastMarkerIn). */
 void last_marker_in_top(hls::stream<axi_t> &src, hls::stream<data_t> &dst);
 
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel object of the top (finn::reset_csim)
+void last_marker_out_top_reset();
+#endif
+
 #endif

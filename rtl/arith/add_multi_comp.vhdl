@@ -13,7 +13,7 @@
 --  when longer than one chunk.
 --
 --  When DEPTH > 0, pipeline registers are inserted at compression stage
---  boundaries via TAG_STAGE_BOUNDARY (Bresenham selection in compress_core).
+--  boundaries via TAG_STAGE_BOUNDARY (Bresenham selection in compressor.sv).
 --  Excess depth beyond available stages is realized as en-gated output
 --  delay registers.
 ---------------------------------------------------------------------------

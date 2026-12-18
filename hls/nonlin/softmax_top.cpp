@@ -17,3 +17,7 @@ void Testbench_softmax(
 FINN_RESET(sm)
 	sm.execute(in, out);
 }
+
+#ifndef __SYNTHESIS__
+void Testbench_softmax_reset() { finn::reset_csim(sm); }
+#endif

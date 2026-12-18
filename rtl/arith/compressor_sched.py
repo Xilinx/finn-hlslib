@@ -6,9 +6,9 @@
 """Compressor schedules of the multi-input adder ``add_multi_comp`` and their cache.
 
 ``schedule_add()`` computes the schedule of a multi-input adder word for word
-as ``compute_schedule_add()`` in ``finn-rtllib/arith/schedule_core.vhdl`` does
+as ``compute_schedule_add()`` in ``rtl/arith/schedule_core.vhdl`` does
 at elaboration time. ``add_multi_comp.vhdl`` passes that schedule to the SV
-netlist builder ``compressor`` (``compress_core.sv``) as the generics
+netlist builder ``compressor`` (``compressor.sv``) as the generics
 SCHEDULE0..5 (the words packed 32 bits each, word 0 in the LSBs),
 SCHEDULE_LEN, SIG_POOL_SIZE and, bounded by the requested DEPTH, PIPE_DEPTH
 (from ``stages``).
@@ -77,7 +77,7 @@ __all__ = [
     "cache_files",
 ]
 
-# Targets (compress_core TARGET), selecting the carry-chain primitives
+# Targets (compressor TARGET), selecting the carry-chain primitives
 _SEVEN_SERIES = 0  # LUT6_2 + MUXCY/XORCY, 7-series and UltraScale(+)
 _VERSAL = 1  # LUT6CY
 

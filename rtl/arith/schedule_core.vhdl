@@ -64,7 +64,7 @@ package schedule_core is
 	constant MAX_ATOMS          : natural := 8;  -- LUTs of the largest slice
 	constant MAX_CASCADE_LENGTH : natural := 4;
 
-	-- Target encoding (compress_core TARGET), the primitives
+	-- Target encoding (compressor TARGET), the primitives
 	constant SEVEN_SERIES : natural := 0;
 	constant VERSAL       : natural := 1;
 

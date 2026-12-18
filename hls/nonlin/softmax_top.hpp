@@ -22,4 +22,9 @@ void Testbench_softmax(
 	hls::stream<sm_out_t> &out
 );
 
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel object of the top (finn::reset_csim)
+void Testbench_softmax_reset();
+#endif
+
 #endif

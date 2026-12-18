@@ -6,7 +6,9 @@
  ****************************************************************************/
 #include "requant_top.hpp"
 
+#include <array>
 #include <iostream>
+#include <vector>
 #include <cmath>
 #include <algorithm>
 
@@ -27,18 +29,19 @@ static int ref_requant(int x, unsigned pe, unsigned nf) {
 	return  std::max(MIN_VAL, std::min(MAX_VAL, rounded));
 }
 
-int main() {
+// Requantizes n words from channel fold 0 on, counting the mismatches
+static int process(unsigned const  n) {
 	hls::stream<tensor<TI, PE>>  input_stream("input_stream");
 	hls::stream<tensor<TO, PE>>  output_stream("output_stream");
 
 	// Expected outputs
-	TO  expected[NUM_WORDS][PE];
+	std::vector<std::array<TO, PE>>  expected(n);
 
 	// Generate test inputs: sweep values to exercise saturation
 	int const  test_vals[] = { 0, 1, -1, 50, -50, 100, -100, 127, -128, 200, -200, 500 };
 	constexpr unsigned  num_test = sizeof(test_vals) / sizeof(test_vals[0]);
 
-	for(unsigned  w = 0; w < NUM_WORDS; w++) {
+	for(unsigned  w = 0; w < n; w++) {
 		unsigned  nf = w % NF;
 		tensor<TI, PE>  x;
 		for(unsigned  pe = 0; pe < PE; pe++) {
@@ -50,13 +53,13 @@ int main() {
 	}
 
 	// Call function-pipelined kernel (2× for latency margin)
-	for(unsigned  i = 0; i < 2 * NUM_WORDS; i++) {
+	for(unsigned  i = 0; i < 2 * n; i++) {
 		Testbench_requant(input_stream, output_stream);
 	}
 
 	// Verify
 	int  errors = 0;
-	for(unsigned  w = 0; w < NUM_WORDS; w++) {
+	for(unsigned  w = 0; w < n; w++) {
 		auto const  y = output_stream.read();
 		for(unsigned  pe = 0; pe < PE; pe++) {
 			TO  got = y[pe];
@@ -68,11 +71,31 @@ int main() {
 			}
 		}
 	}
+	if(!output_stream.empty()) {
+		std::cout << "ERROR: surplus output" << std::endl;
+		errors++;
+	}
+	return  errors;
+}
+
+int main() {
+	int  errors = process(NUM_WORDS);
+
+#if FINN_CSIM_RESET
+	// Mid-stream resets: part of the words, in the middle of the channel
+	// folds, then a reset and all words from channel fold 0
+	static_assert(NF > 2, "A reset in the middle of the channel folds needs NF > 2.");
+	for(unsigned const  cut : { 1u, NF/2 + 1, NUM_WORDS - 1 }) {
+		errors += process(cut);
+		Testbench_requant_reset();
+		errors += process(NUM_WORDS);
+	}
+#endif
 
 	if(errors) {
 		std::cout << errors << " errors detected." << std::endl;
 		return  1;
 	}
-	std::cout << "Test passed. " << NUM_WORDS << " words verified." << std::endl;
+	std::cout << "Test passed. " << NUM_WORDS << " words and mid-stream resets verified." << std::endl;
 	return  0;
 }

@@ -27,4 +27,9 @@ void Testbench_topk(
 	hls::stream<dst_t> &dst
 );
 
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel object of the top (finn::reset_csim)
+void Testbench_topk_reset();
+#endif
+
 #endif

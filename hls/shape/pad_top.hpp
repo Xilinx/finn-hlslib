@@ -113,4 +113,9 @@ void pad_top(
 	hls::stream<vec_t> &dst
 );
 
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel object of the top (finn::reset_csim)
+void pad_top_reset();
+#endif
+
 #endif

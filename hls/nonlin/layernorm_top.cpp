@@ -22,3 +22,7 @@ void layernorm_top(
 FINN_RESET(ln)
 	ln.execute(src, dst);
 }
+
+#ifndef __SYNTHESIS__
+void layernorm_top_reset() { finn::reset_csim(ln); }
+#endif

@@ -343,13 +343,14 @@ public:
 		bool  ra_wr_lap = true;	// the zero-initialized slots are invalid
 		bool  ra_rd_lap = true;
 		ap_uint<clog2(RA_DEPTH+1)>  ra_credits = RA_DEPTH;
+#ifndef __SYNTHESIS__
+		// Unbounded shadow pointers checking the dimensioning of ptr_t in C
+		// simulation, reset with the pointers
+		struct { long long  wp, rp, fp; }  shadow = { 0, 0, 0 };
+#endif
 	}  rst;
 
 private:
-#ifndef __SYNTHESIS__
-	// Unbounded shadow pointers checking the dimensioning of ptr_t in C simulation
-	struct { long long  wp, rp, fp; }  shadow = { 0, 0, 0 };
-#endif
 
 public:
 	void execute(hls::stream<T> &src, hls::stream<dst_t> &dst) {
@@ -375,7 +376,7 @@ public:
 			if(src.read_nb(x)) {
 				buf[ap_uint<ADDR_BITS>(rst.wp[0]++)] = x;
 #ifndef __SYNTHESIS__
-				shadow.wp++;
+				rst.shadow.wp++;
 #endif
 			}
 		}
@@ -424,14 +425,14 @@ private:
 		rst.rp += std::get<0>(t);
 		rst.fp += std::get<1>(t);
 #ifndef __SYNTHESIS__
-		shadow.rp += std::get<0>(t);
-		shadow.fp += std::get<1>(t);
+		rst.shadow.rp += std::get<0>(t);
+		rst.shadow.fp += std::get<1>(t);
 		// Validate the pointer bounds that dimension ptr_t (see SPAN).
-		assert(shadow.rp - shadow.wp <= MyNest::max_rp_advance);
-		assert(shadow.fp <= shadow.rp);
-		assert(shadow.wp - shadow.fp <= (long long)BUF_SIZE);
-		assert(ptr_t(rst.rp-rst.wp[0]) == shadow.rp - shadow.wp);
-		assert(ptr_t(rst.wp[0]-rst.fp) == shadow.wp - shadow.fp);
+		assert(rst.shadow.rp - rst.shadow.wp <= MyNest::max_rp_advance);
+		assert(rst.shadow.fp <= rst.shadow.rp);
+		assert(rst.shadow.wp - rst.shadow.fp <= (long long)BUF_SIZE);
+		assert(ptr_t(rst.rp-rst.wp[0]) == rst.shadow.rp - rst.shadow.wp);
+		assert(ptr_t(rst.wp[0]-rst.fp) == rst.shadow.wp - rst.shadow.fp);
 #endif
 		return  t;
 	}

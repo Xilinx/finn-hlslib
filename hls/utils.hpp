@@ -66,6 +66,50 @@
 # define FINN_RESET(...)
 #endif
 
+/**
+ * FINN_CSIM_RESET is 1 where a testbench can reset the kernel objects of a
+ * top mid-stream: in C simulation and plain C++ builds, but not in the C/RTL
+ * co-simulation, whose top is the RTL (Vitis HLS defines __HLS_COSIM__ for
+ * both and __HLS_CSIM__ only for C simulation).
+ */
+#if !defined(__HLS_COSIM__) || defined(__HLS_CSIM__)
+# define FINN_CSIM_RESET 1
+#else
+# define FINN_CSIM_RESET 0
+#endif
+
+#ifndef __SYNTHESIS__
+namespace finn {
+/** Empties stream s (C simulation). */
+template<typename  T>
+void drain(hls::stream<T> &s) {
+	while(!s.empty())  s.read();
+}
+
+namespace detail {
+	template<typename  K>
+	auto clear_streams(K &obj, int) -> decltype(obj.clear_streams()) { obj.clear_streams(); }
+	template<typename  K>
+	void clear_streams(K&, long) {}
+}
+
+/**
+ * C simulation model of a reset of the kernel object obj, for testbenches
+ * that reset a kernel mid-stream (a top offers <top>_reset() to reach its
+ * objects): rst takes its reset values, the initializers, while all other
+ * members keep their contents, as storage does through a reset. A kernel
+ * class owning streams between its processes (a dataflow class) empties
+ * them in a member clear_streams(), which is called where it exists, as a
+ * reset empties the FIFOs.
+ */
+template<typename  K>
+void reset_csim(K &obj) {
+	obj.rst = decltype(obj.rst)();
+	detail::clear_streams(obj, 0);
+}
+} // namespace finn
+#endif
+
 //- Compile-Time Functions --------------------------------------------------
 
 // ceil(log2(x))

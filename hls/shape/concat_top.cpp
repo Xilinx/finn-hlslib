@@ -42,3 +42,7 @@ void Testbench_concat(hls::stream<IN_TYPE0> &in0_V,
 FINN_RESET(concat)
 	concat.execute(out_V, in0_V, in1_V, in2_V, in3_V);
 }
+
+#ifndef __SYNTHESIS__
+void Testbench_concat_reset() { finn::reset_csim(concat); }
+#endif

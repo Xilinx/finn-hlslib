@@ -16,3 +16,7 @@ void Testbench_topk(
 FINN_RESET(top_k)
 	top_k.execute(src, dst);
 }
+
+#ifndef __SYNTHESIS__
+void Testbench_topk_reset() { finn::reset_csim(top_k); }
+#endif

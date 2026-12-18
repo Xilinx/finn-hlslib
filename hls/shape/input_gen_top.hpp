@@ -53,4 +53,10 @@ void input_gen_scatter_top(
 	hls::stream<val_t> &dst
 );
 
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel objects of the tops (finn::reset_csim)
+void input_gen_top_reset();
+void input_gen_scatter_top_reset();
+#endif
+
 #endif

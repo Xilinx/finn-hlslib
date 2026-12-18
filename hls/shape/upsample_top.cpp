@@ -25,3 +25,7 @@ void upsample_top(
 FINN_RESET(upsampling)
 	upsampling.execute(in0_V, out0_V);
 }
+
+#ifndef __SYNTHESIS__
+void upsample_top_reset() { finn::reset_csim(upsampling); }
+#endif

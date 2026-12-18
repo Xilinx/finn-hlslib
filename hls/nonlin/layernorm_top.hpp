@@ -22,4 +22,9 @@ void layernorm_top(
 	hls::stream<tensor<TO, SIMD>> &dst
 );
 
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel object of the top (finn::reset_csim)
+void layernorm_top_reset();
+#endif
+
 #endif

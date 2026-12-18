@@ -9,7 +9,7 @@
  *	than the requested pipeline depth, with random enable gaps. Prints a
  *	final RESULT line. The compressor trees are selected through the
  *	generics of the testbench (xelab -generic_top), which needs the VHDL
- *	sources of finn-rtllib/arith and unisims_ver.
+ *	sources of rtl/arith and unisims_ver.
  ***************************************************************************/
 
 module dotp_add_multi_tb #(

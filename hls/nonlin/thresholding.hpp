@@ -11,7 +11,7 @@
  *     y = Σ(T_i <= x) + BIAS
  *  The count is determined by a binary search resolving one decision level
  *  per stage over M = clog2(N+1) stages, the HLS counterpart of
- *  finn-rtllib/thresholding/hdl/thresholding.sv.
+ *  rtl/nonlin/thresholding.sv.
  *
  *  Each stage S owns a memory per PE that holds only the separators reachable
  *  at this stage, i.e. the thresholds of indices (2k+1)*2^(M-1-S)-1 for

@@ -235,7 +235,7 @@ class DotpKey:
 
 @dataclass(frozen=True)
 class DotpSchedule:
-    """A dot-product schedule and the compress_core generics derived from it."""
+    """A dot-product schedule and the compressor generics derived from it."""
 
     words: tuple[int, ...]
     sig_pool_size: int
