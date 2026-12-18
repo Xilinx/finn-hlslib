@@ -3,13 +3,13 @@
 # SPDX-License-Identifier: MIT
 #
 # @brief	pwpolyf_axi: canonical AXI top of pwpolyf; lockstep testbench against pwpolyf.
-#	The test generates pwpolyf_pkg for FINN's default node attributes (K=3,
-#	degree=2), as pwpolyf's own test does.
+#	The test generates the GELU table for FINN's default node attributes
+#	(K=3, degree 2) as the package pwpolyf_axi_tb_pkg.
 # @author	Thomas B. Preußer <thomas.preusser@amd.com>
 #############################################################################
 
 import	pwpolyf
-generate	@python@ @src@/pwpolyf_pkg.py -K 3 --degree 2 -o pwpolyf_pkg.sv
+generate	@python@ @src@/pwpoly_coeffs.py package pwpolyf_axi_tb_pkg gelu:3:2
 read_sv	pwpolyf_axi.sv
 setup_tb	pwpolyf_axi_tb
 require_result

@@ -6,14 +6,18 @@
  * @author	Thomas B. Preußer <thomas.preusser@amd.com>
  *
  * @description
- *	Port renaming and reset conversion only; the parameters are pwpolyf's
- *	(its coefficients come from the package pwpolyf_pkg). FINN interfaces:
+ *	Port renaming and reset conversion only; the parameters are pwpolyf's,
+ *	the coefficient table COEFFS included (from `pwpoly_coeffs.py`, which
+ *	FINN imports). FINN interfaces:
  *	in0_V -> s_axis_input, out0_V -> m_axis_output.
  ***************************************************************************/
 
 module pwpolyf_axi #(
 	int unsigned  PE = 1,
-	string  FUNC = "gelu"
+	string  FUNC = "gelu",
+	int unsigned  K = 3,
+	int unsigned  DEGREE = 2,
+	logic [31:0]  COEFFS[1 + 2*5*2**K][DEGREE+1]
 )(
 	// Global Control
 	input	logic  ap_clk,
@@ -31,7 +35,7 @@ module pwpolyf_axi #(
 );
 `default_nettype none
 
-	pwpolyf #(.PE(PE), .FUNC(FUNC)) core (
+	pwpolyf #(.PE(PE), .FUNC(FUNC), .K(K), .DEGREE(DEGREE), .COEFFS(COEFFS)) core (
 		.clk(ap_clk), .rst(!ap_rst_n),
 		.xdat(s_axis_input_tdata), .xvld(s_axis_input_tvalid), .xrdy(s_axis_input_tready),
 		.ydat(m_axis_output_tdata), .yvld(m_axis_output_tvalid), .yrdy(m_axis_output_tready)

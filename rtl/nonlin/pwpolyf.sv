@@ -7,10 +7,15 @@
  * @author	Thomas B. Preußer <thomas.preusser@amd.com>
  *
  * @description
- *	Supports GELU, SiLU, Sigmoid, and Tanh via `parameter string FUNC`.
+ *	Supports GELU, SiLU, Sigmoid, and Tanh: FUNC selects the clamping
+ *	outside the approximated range, the generic COEFFS the polynomials.
  *
- *	Approximated by piecewise degree-D polynomials over segments defined
- *	by FP32 bit-extraction, where D = DEGREE from pwpolyf_pkg.
+ *	Approximated by piecewise degree-D polynomials, D = DEGREE, over
+ *	1 + 2*5*2^K segments defined by FP32 bit-extraction: segment 0 for
+ *	|x| < 0.25, then the 5 octaves of |x| in [0.25, 8) for positive and
+ *	then negative x, each split into 2^K by the top K mantissa bits.
+ *	COEFFS[s][d] is the FP32 coefficient of x^d of segment s; the tables
+ *	come from `pwpoly_coeffs.py` (`sv_table()`; FINN: K, degree).
  *	Evaluated via Horner's method on a chain
  *	of D DSPFP32 instances, each computing FMA: out = C + A*B.
  *
@@ -28,11 +33,15 @@
 
 //===----------------------------------------------------------------------===//
 // Full PE-wide streaming activation with piecewise polynomial approximation.
-// Degree D derived from DEGREE in pwpolyf_pkg.
 //===----------------------------------------------------------------------===//
 module pwpolyf #(
 	int unsigned  PE = 1,
-	string  FUNC = "gelu"
+	string  FUNC = "gelu",
+	int unsigned  K = 3,       // mantissa bits subdividing an octave
+	int unsigned  DEGREE = 2,  // polynomial degree
+
+	// Coefficients [segment][power], 1 + 2*NUM_OCTAVES*2^K segments
+	logic [31:0]  COEFFS[1 + 2*5*2**K][DEGREE+1]
 )(
 	// Global Control
 	input	logic  clk,
@@ -49,13 +58,18 @@ module pwpolyf #(
 	input	logic  yrdy
 );
 
-	import pwpolyf_pkg::*;
-
+	localparam int unsigned  NUM_OCTAVES = 5;
 	localparam int unsigned  NUM_SUBS    = 1 << K;
+	localparam int unsigned  NUM_SEGS    = 1 + 2*NUM_OCTAVES*NUM_SUBS;
+	localparam int unsigned  SEG_BITS    = $clog2(NUM_SEGS);
 	localparam int unsigned  DSP_LAT     = 4;
 	localparam int unsigned  LATENCY     = DEGREE * DSP_LAT;
 
 	initial begin
+		assert(K >= 1) else begin
+			$error("%m: K must be >= 1.");
+			$finish;
+		end
 		assert(DEGREE >= 1) else begin
 			$error("%m: DEGREE must be >= 1.");
 			$finish;
@@ -66,12 +80,10 @@ module pwpolyf #(
 		end
 	end
 
-	//=== Per-activation configuration =======================================
-	localparam func_cfg_t  CFG =
-		FUNC == "gelu"    ? GELU :
-		FUNC == "silu"    ? SILU :
-		FUNC == "sigmoid" ? SIGMOID :
-		                    TANH;
+	//=== Per-activation clamping (pwpoly_coeffs.CLAMP_CFG) ===================
+	localparam logic [31:0]  NEG_CLAMP = (FUNC == "tanh")? 32'hBF800000 : 32'h00000000;  // -1 : 0
+	localparam logic [31:0]  POS_CLAMP = 32'h3F800000;  // 1.0 unless passing x through
+	localparam bit  POS_PASSTHROUGH = (FUNC == "gelu") || (FUNC == "silu");
 
 	//=== Clamping exponent threshold =========================================
 	localparam int unsigned  EXP_CLAMP = 130;  // |x| >= 8.0
@@ -129,10 +141,10 @@ module pwpolyf #(
 		uwire  is_neg_clamp =  sign && (exp_bits >= EXP_CLAMP);
 
 		// Segment index for ROM lookup
-		uwire [6:0]  seg_idx;
+		uwire [SEG_BITS-1:0]  seg_idx;
 		if(1) begin : blk_seg_idx
-			uwire [6:0]  pos_idx = 7'd1 + {1'b0, octave, sub};
-			uwire [6:0]  neg_idx = 7'(7'd1 + NUM_SUBS * NUM_OCTAVES) + {1'b0, octave, sub};
+			uwire [SEG_BITS-1:0]  pos_idx = 1 + {octave, sub};
+			uwire [SEG_BITS-1:0]  neg_idx = SEG_BITS'(1 + NUM_SUBS*NUM_OCTAVES) + {octave, sub};
 			assign	seg_idx = is_near_zero? 7'd0 :
 			                  sign? neg_idx : pos_idx;
 		end : blk_seg_idx
@@ -162,18 +174,18 @@ module pwpolyf #(
 		uwire [31:0]  s[DEGREE];
 
 		for(genvar  j = 0; j < DEGREE; j++) begin : genDSP
-			uwire [31:0]  dsp_a = (j == 0)? CFG.coeffs[seg_idx][DEGREE] : s[j-1];
+			uwire [31:0]  dsp_a = (j == 0)? COEFFS[seg_idx][DEGREE] : s[j-1];
 			uwire [31:0]  dsp_b = (j == 0)? xi : XDly[j*DSP_LAT - 1];
 
 			// C input: coeff[DEGREE-1-j] delayed by j*DSP_LAT cycles
 			logic [31:0]  dsp_c;
 			if(j == 0) begin : genCdir
-				assign  dsp_c = CFG.coeffs[seg_idx][DEGREE-1];
+				assign  dsp_c = COEFFS[seg_idx][DEGREE-1];
 			end : genCdir
 			else begin : genCdly
 				logic [31:0]  CDly[j*DSP_LAT] = '{default: 'x};
 				always_ff @(posedge clk) begin
-					CDly[0] <= CFG.coeffs[seg_idx][DEGREE-1-j];
+					CDly[0] <= COEFFS[seg_idx][DEGREE-1-j];
 					for(int i = 1; i < j*DSP_LAT; i++)
 						CDly[i] <= CDly[i-1];
 				end
@@ -202,8 +214,8 @@ module pwpolyf #(
 		end
 
 		// Output mux
-		assign	r[pe] = NegClamp[$left(NegClamp)]? CFG.neg_clamp :
-		                 PosClamp[$left(PosClamp)]? (CFG.pos_passthrough? XDly[LATENCY-1] : CFG.pos_clamp) :
+		assign	r[pe] = NegClamp[$left(NegClamp)]? NEG_CLAMP :
+		                 PosClamp[$left(PosClamp)]? (POS_PASSTHROUGH? XDly[LATENCY-1] : POS_CLAMP) :
 		                 s[DEGREE-1];
 
 	end : gen_pe
