@@ -117,6 +117,15 @@ namespace finn {
  * accumulators and valid flags of the stages are the state the reset
  * clears (rst), each stage resetting its part (Vitis HLS 2025.2 and later).
  * The top resets rst by FINN_RESET (utils.hpp) before 2025.2.
+ *
+ * Each output is (x[i] - mean) / sqrt(var + eps), var the population
+ * variance of the N inputs, up to the rounding of TO, as long as the scaled
+ * statistics the stages compute are within the range of TO: N*(x[i] - mean),
+ * N^3*var and N^2*(var + eps). For a float TO, eps must stay below about
+ * 3.4e38/N^2 and var below about 3.4e38/N^3: for N = 32, about 3.3e35 and
+ * 1e34. Beyond, the argument of the reciprocal square root overflows and
+ * the coefficient is 0: with N = 32, inputs of +-1e16 and eps = 1e36, all
+ * 32 outputs are 0 instead of +-0.01.
  */
 template<
 	unsigned  N,
@@ -247,8 +256,9 @@ private:
 		// overruns the bypass1 slack (STATISTICS_LATENCY_DIAMOND_1) and halves
 		// the throughput from N/SIMD = 64 upwards.
 #pragma HLS pipeline off
+		// sum1 is N^3 times the variance, INVN*sum1 N^2 times it: so is eps scaled
 		constexpr TO  INVN = TO(1) / N;
-		if(!sum1.empty())  coeff1.write(hls::rsqrt(INVN * TO(sum1.read()) + eps));
+		if(!sum1.empty())  coeff1.write(hls::rsqrt(INVN * TO(sum1.read()) + N*(N*eps)));
 	}
 	void norm1_stage(hls::stream<tensor<TO, SIMD>> &dst) {
 #pragma HLS pipeline II=1 style=frp
