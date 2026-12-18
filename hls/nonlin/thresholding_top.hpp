@@ -32,4 +32,9 @@ void thresholding_top(
 	hls::stream<tensor<TO, PE>> &dst
 );
 
+#ifndef __SYNTHESIS__
+// C simulation: reset the kernel object of the top (finn::reset_csim)
+void thresholding_top_reset();
+#endif
+
 #endif
