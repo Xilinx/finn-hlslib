@@ -31,3 +31,8 @@ void Testbench_Checksum_Wide(
 FINN_RESET(chk_wide)
 	chk_wide.execute(src, dst, chk, drain);
 }
+
+#ifndef __SYNTHESIS__
+void Testbench_Checksum_reset() { finn::reset_csim(chk_narrow); }
+void Testbench_Checksum_Wide_reset() { finn::reset_csim(chk_wide); }
+#endif

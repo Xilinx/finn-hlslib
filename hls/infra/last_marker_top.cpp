@@ -26,3 +26,7 @@ void last_marker_in_top(hls::stream<axi_t> &src, hls::stream<data_t> &dst) {
 #pragma HLS interface ap_ctrl_none port=return
 	strip.execute(src, dst);
 }
+
+#ifndef __SYNTHESIS__
+void last_marker_out_top_reset() { finn::reset_csim(marker); }
+#endif

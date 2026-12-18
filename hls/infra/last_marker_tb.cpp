@@ -48,6 +48,39 @@ int main() {
 		std::cerr << "extra output" << std::endl;
 		errors++;
 	}
+
+#if FINN_CSIM_RESET
+	// Mid-stream resets of TLastMarkerOut: part of a frame (after 1, about
+	// half and all but one beat), reset, then a full frame marked last at
+	// its end only
+	for(unsigned const  cut : { 1u, ITERS/2 + 1, ITERS - 1 }) {
+		for(unsigned  i = 0; i < cut; i++)  src.write(data_t(i));
+		for(unsigned  i = 0; i < 2*cut; i++)  last_marker_out_top(src, mid);
+		while(!mid.empty())  mid.read();
+		last_marker_out_top_reset();
+
+		for(unsigned  i = 0; i < ITERS; i++)  src.write(data_t(5*i + 2));
+		for(unsigned  i = 0; i < 2*ITERS; i++)  last_marker_out_top(src, mid);
+		for(unsigned  i = 0; i < ITERS; i++) {
+			if(mid.empty()) {
+				std::cerr << "after a reset " << cut << " beats into a frame: missing beat " << i << std::endl;
+				errors++;
+				break;
+			}
+			axi_t const  m = mid.read();
+			if((m.data != data_t(5*i + 2)) || (bool(m.last) != (i == ITERS-1))) {
+				std::cerr << "after a reset " << cut << " beats into a frame: beat " << i
+					<< ": data " << m.data << ", last " << m.last << std::endl;
+				errors++;
+			}
+		}
+		if(!mid.empty()) {
+			std::cerr << "after a reset " << cut << " beats into a frame: extra output" << std::endl;
+			errors++;
+			while(!mid.empty())  mid.read();
+		}
+	}
+#endif
 	std::cout << "LAST_MARKER_TB " << (errors? "FAIL" : "PASS") << std::endl;
 	return  errors? 1 : 0;
 }
