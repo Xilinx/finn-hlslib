@@ -3,12 +3,13 @@
 # SPDX-License-Identifier: MIT
 #
 # @brief	pwpolyf: FP32 piecewise polynomial activation; testbench pwpolyf_tb.
-#	pwpolyf.sv imports pwpolyf_pkg, which FINN generates per node; the test
-#	generates it for FINN's default node attributes (K=3, degree=2).
+#	pwpolyf takes its coefficient table as the generic COEFFS (FINN passes
+#	`pwpoly_coeffs.sv_table()`); the test generates the tables of its
+#	instances as the package pwpolyf_tb_pkg.
 # @author	Thomas B. Preußer <thomas.preusser@amd.com>
 #############################################################################
 
 import	@infra/fifo pwpolyf_dspfp32
-generate	@python@ @src@/pwpolyf_pkg.py -K 3 --degree 2 -o pwpolyf_pkg.sv
+generate	@python@ @src@/pwpoly_coeffs.py package pwpolyf_tb_pkg gelu:3:2 silu:3:2 sigmoid:3:2 tanh:3:2 gelu:2:3 tanh:4:1
 read_sv	pwpolyf.sv
 setup_tb	pwpolyf_tb

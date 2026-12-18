@@ -109,7 +109,7 @@ The canonical tops of the modules FINN instantiates:
 | `infra/loop_control` | `infra/loop_control_axi` | `m_axi_intermediate_frame`, `m_axis_core_in`, `m_axis_core_in_fw_idx`, `s_axis_core_out`, `s_axis_core_out_fw_idx`, `s_axis_input`, `m_axis_output` | `HAS_BASE_ADDRESS`; side-band `base_address` |
 | `shape/pad` | `shape/pad_axi` | `s_axis_input`, `m_axis_output` | |
 | `infra/passthru_axi` | `infra/passthru_axi` | `s_axis`, `m_axis` | unnamed; no clock |
-| `nonlin/pwpolyf` | `nonlin/pwpolyf_axi` | `s_axis_input`, `m_axis_output` | coefficients from `pwpolyf_pkg` |
+| `nonlin/pwpolyf` | `nonlin/pwpolyf_axi` | `s_axis_input`, `m_axis_output` | coefficient table as the generic `COEFFS` |
 | `nonlin/requant(f)_axi` | `nonlin/requant(f)_axi` | `s_axis`, `m_axis` | unnamed; byte-aligned widths |
 | `nonlin/requant(f)_axi_decoupled` | `nonlin/requant(f)_axi_decoupled` | `s_axis`, `s_params`, `m_axis` | unnamed, `s_params_t*`; byte-aligned widths |
 | `nonlin/softmaxf` | `nonlin/softmaxf_axi` | `s_axis_input`, `m_axis_output` | with int_to_fp32 lanes unless `FP32_PASSTHROUGH` |
@@ -227,6 +227,10 @@ Kernels include each other relative to `hls/` (`#include "tensor.hpp"`,
   their tests declare `-cosim_from 2025.2` (dotp, window, input_gen, compose).
 - `nonlin/thresholding_gen.py --n 15 --c 64 --pe 4` regenerates the checked-in thresholding
   test headers.
+- `rtl/nonlin/pwpoly_coeffs.py` is the one source of the piecewise-polynomial coefficients
+  (`pwpolyf`'s `COEFFS` generic, FINN's reference execution). `pwpoly_coeffs.py softmaxf-pkg`
+  regenerates the checked-in `softmaxf_pkg.sv`, which the `softmaxf_axi` test checks;
+  `python3 rtl/nonlin/pwpoly_coeffs_test.py` runs its unit checks.
 
 ## Developer setup
 

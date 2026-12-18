@@ -6,7 +6,8 @@
  * @author	Thomas B. Preußer <thomas.preusser@amd.com>
  *
  * @description
- *	Function: GELU on PE = 2 lanes.
+ *	Function: GELU on PE = 2 lanes, K=3, degree 2 (the table from the
+ *	generated package pwpolyf_axi_tb_pkg).
  *	Drives both with the same random stimulus (AXI-compliant: payloads hold
  *	while valid waits for ready) and random back-pressure and compares all
  *	outputs cycle by cycle.
@@ -14,6 +15,9 @@
 
 module pwpolyf_axi_tb;
 	localparam int unsigned  PE = 2;
+	localparam int unsigned  K = 3;
+	localparam int unsigned  DEGREE = 2;
+	localparam logic [31:0]  COEFFS[1 + 2*5*2**K][DEGREE+1] = pwpolyf_axi_tb_pkg::GELU_K3_D2;
 	localparam int unsigned  CYCLES = 20000;
 	localparam int unsigned  MIN_BEATS = 100;
 
@@ -35,7 +39,7 @@ module pwpolyf_axi_tb;
 	uwire [PE*32-1:0]  ref_m_axis_output_tdata, dut_m_axis_output_tdata;
 
 	// Reference: the core
-	pwpolyf #(.PE(PE), .FUNC("gelu")) golden (
+	pwpolyf #(.PE(PE), .FUNC("gelu"), .K(K), .DEGREE(DEGREE), .COEFFS(COEFFS)) golden (
 		.clk, .rst,
 		.xvld(s_axis_input_tvalid), .xrdy(ref_s_axis_input_tready),
 		.xdat(s_axis_input_tdata),
@@ -44,7 +48,7 @@ module pwpolyf_axi_tb;
 	);
 
 	// DUT: the canonical top
-	pwpolyf_axi #(.PE(PE), .FUNC("gelu")) dut (
+	pwpolyf_axi #(.PE(PE), .FUNC("gelu"), .K(K), .DEGREE(DEGREE), .COEFFS(COEFFS)) dut (
 		.ap_clk(clk), .ap_rst_n(!rst),
 		.s_axis_input_tvalid, .s_axis_input_tready(dut_s_axis_input_tready),
 		.s_axis_input_tdata,

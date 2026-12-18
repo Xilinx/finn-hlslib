@@ -9,6 +9,8 @@
 #############################################################################
 
 import	softmaxf @arith/int_to_fp32
+# softmaxf_pkg.sv is checked in for the synthesis flows; the test fails if it is stale
+generate	@python@ @src@/pwpoly_coeffs.py softmaxf-pkg --check @src@/softmaxf_pkg.sv
 read_sv	softmaxf_axi.sv
 setup_tb	softmaxf_axi_tb
 require_result
