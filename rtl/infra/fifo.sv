@@ -122,8 +122,10 @@ module fifo #(
 	//	implemented capacity is known for sizing the occupancy monitor.
 	localparam bit           IS_URAM   = (RAM_STYLE_EFF == "ultra");
 	localparam int unsigned  MIN_ABITS = IS_URAM? 12 : 9;  // smallest primitive: URAM 4096, BRAM 512
-	localparam int unsigned  QDEPTH    = IS_URAM? 16 : 0;
-	localparam int unsigned  DEPTH_REQ = DEPTH - QDEPTH - 1; // actual required memory depth discounting capacity in output queue
+	localparam int unsigned  QDEPTH    = IS_URAM? 18 : 0;
+	// Required memory depth: CAPACITY less the items surely held outside a full memory,
+	// one in the stalled output register (BRAM), QDEPTH in the pipeline and output queue (URAM).
+	localparam int unsigned  DEPTH_REQ = CAPACITY - (IS_URAM? QDEPTH : 1);
 
 	// Memory Space Decomposition
 	typedef struct {

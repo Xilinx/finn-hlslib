@@ -159,8 +159,9 @@ module dotp import dotp_pkg::*; #(
 	 *	 - The leftmost lane (#NUM_LANES-1) extends into the wide DSP accumulation path and
 	 *	   is typically constrained by ACCU_WIDTH rather than the next lane. If so,
 	 *	   it doesn't have an external high extension.
-	 *	 - The one but leftmost lane (#NUM_LANES-2) has the minimum internal width and, hence,
-	 *	   the maximum external high extension.
+	 *	 - The one but leftmost lane (#NUM_LANES-2) has the minimum internal width of the lanes
+	 *	   below the leftmost. The leftmost lane, clipped by the P datapath, may be narrower
+	 *	   than any other, so the widest internal and high parts are found over all lanes.
 	 */
 	typedef int unsigned  lane_offset_t[NUM_LANES:0];
 	function lane_offset_t sliceLanes();
@@ -244,8 +245,18 @@ module dotp import dotp_pkg::*; #(
 
 		return res;
 	endfunction : hi_width
-	localparam int unsigned  LO_WIDTH_MAX = lo_width(NUM_LANES-1);
-	localparam int unsigned  HI_WIDTH_MAX = hi_width(NUM_LANES < 2? 0 : NUM_LANES-2);
+	function int unsigned lo_width_max();
+		automatic int unsigned  res = 0;
+		for(int unsigned  i = 0; i < NUM_LANES; i++)  if(lo_width(i) > res)  res = lo_width(i);
+		return  res;
+	endfunction : lo_width_max
+	function int unsigned hi_width_max();
+		automatic int unsigned  res = 0;
+		for(int unsigned  i = 0; i < NUM_LANES; i++)  if(hi_width(i) > res)  res = hi_width(i);
+		return  res;
+	endfunction : hi_width_max
+	localparam int unsigned  LO_WIDTH_MAX = lo_width_max();
+	localparam int unsigned  HI_WIDTH_MAX = hi_width_max();
 
 	// Pipeline for last indicator flag
 	localparam int unsigned  PIPELINE_DEPTH = dotp_depth(SIMD);

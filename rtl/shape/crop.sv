@@ -77,6 +77,7 @@ module crop #(
     localparam bit  H_ACT0 = CROP_N == 0;
 
     //=== Feature-Map Position ==============================================
+    uwire take;
 
     // Channel Fold (degenerates to constant for CF=1)
     logic signed [$clog2(CF):0] CFCnt = CF - 2;  // CF-2, .., 1, 0, -1 (last)
@@ -174,9 +175,10 @@ module crop #(
     logic AVld = 0;
     data_t BDat = 'x;
     logic BVld = 0;
-    logic IRdy = 1;
 
-    uwire take = IRdy && ivld;
+    // From registers only: no path from ordy or ivld to irdy.
+    assign irdy = !selected || !AVld;
+    assign take = irdy && ivld;
     uwire selected_take = selected && take;
     uwire bload = !BVld || ordy;
 
@@ -186,7 +188,6 @@ module crop #(
             AVld <= 0;
             BDat <= 'x;
             BVld <= 0;
-            IRdy <= 1;
         end
         else begin
             if(!AVld) ADat <= idat;
@@ -196,11 +197,8 @@ module crop #(
                 BDat <= AVld? ADat : idat;
                 BVld <= AVld || selected_take;
             end
-
-            IRdy <= !selected || bload || (!selected_take && !AVld);
         end
     end
-    assign irdy = IRdy;
     assign odat = BDat;
     assign ovld = BVld;
 

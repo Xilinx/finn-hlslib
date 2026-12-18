@@ -80,6 +80,9 @@ module vpc #(
 	localparam int unsigned  TRNO = 1 + (N0-1)/PO0;	// output transactions per vector
 	localparam int unsigned  OLAST = (N0 < NN)? PO : N - (TRNO-1)*PO;	// valid output lanes on last beat (1..PO)
 
+	localparam int unsigned  TRNV = 1 + (N-1)/PO;	// output transactions per unreduced vector
+	localparam int unsigned  OLASTV = N - (TRNV-1)*PO;	// its valid output lanes on last beat (1..PO)
+
 	uwire  itrn = ivld && irdy;
 	uwire  otrn = ovld && ordy;
 
@@ -133,6 +136,7 @@ module vpc #(
 
 			logic [W0-1:0]  Side = 'x;
 			logic  SVld = 0;
+			logic  SLst = 'x;	// Side holds the last element of its vector
 
 			uwire  bypass = !SVld || otrn;
 			uwire  shift  = Cnt[$left(Cnt)] && bypass;
@@ -143,12 +147,14 @@ module vpc #(
 					Cnt  <= 0;
 					Side <= 'x;
 					SVld <= 0;
+					SLst <= 'x;
 				end
 				else begin
 					// Shift: Buf[0] → Side
 					if(shift) begin
 						Side <= Buf[0];
 						SVld <= 1;
+						SLst <= &Cnt;
 						if(N0 > 1)  Buf <= { Buf[1 +: N0-1], W0'('x) };
 					end
 					else if(otrn)  SVld <= 0;
@@ -159,6 +165,7 @@ module vpc #(
 							// Element 0 bypasses to Side.
 							Side <= idat[0 +: GCD];
 							SVld <= 1;
+							SLst <= N0 == 1;
 							for(int unsigned  i = 1; i < N0; i++)
 								Buf[i-1] <= idat[i*GCD +: GCD];
 						end
@@ -174,7 +181,7 @@ module vpc #(
 			assign	irdy = !Cnt[$left(Cnt)];
 			assign	ovld = SVld;
 			assign	odat_raw[0] = Side;
-			assign	olast_beat = !Cnt[$left(Cnt)];
+			assign	olast_beat = SLst;
 
 		end : genFull
 
@@ -547,8 +554,20 @@ module vpc #(
 
 	end : genGeneric
 
+	// The reduced N0 does not see the padded last beat: count the TRNV beats of a vector.
+	uwire  olast_vec;
+	if(!PAD_ZEROS || (OLASTV == OLAST))  assign  olast_vec = olast_beat;
+	else begin : genOlastV
+		logic signed [$clog2((TRNV > 1)? TRNV : 2):0]  OBeat = 1-TRNV;
+		always_ff @(posedge clk) begin
+			if(rst)  OBeat <= 1-TRNV;
+			else     OBeat <= OBeat + ((olast_vec && otrn)? -TRNV : 0) + otrn;
+		end
+		assign	olast_vec = !OBeat[$left(OBeat)];
+	end : genOlastV
+
 	for(genvar  p = 0; p < PO; p++) begin : genOdat
-		assign	odat[p] = (!PAD_ZEROS || p < OLAST || !olast_beat)? odat_raw[p/GCD][(p%GCD)*W +: W] : '0;
+		assign	odat[p] = (!PAD_ZEROS || p < OLASTV || !olast_vec)? odat_raw[p/GCD][(p%GCD)*W +: W] : '0;
 	end : genOdat
 
 `default_nettype wire
