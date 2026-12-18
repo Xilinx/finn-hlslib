@@ -27,7 +27,8 @@
  *	   adjacent columns of E channels: the window sees a feature map C/E
  *	   times as wide, and KW and SW count these columns. With WIN_COLBUF
  *	   (dense, WIN_FOLD), the column buffers of colbuf_window serve the
- *	   windows from memory instead of the window core's tap registers.
+ *	   windows from memory instead of the window core's tap registers,
+ *	   WIN_D entries each (0: colbuf_window's default, the least depth).
  *	 - Dot products: dotp_axi, dense or per channel (DEPTHWISE) with LANES
  *	   pixel lanes, TH tiling; weights from s_axis_weights.
  *	 - Output reorder: input_gen over elements of PE results (R_*), taking
@@ -114,6 +115,7 @@ module dotprod #(
 	int unsigned  WIN_R = 1,	// dot-product beats per window beat (width split)
 	bit  WIN_FOLD = 0,	// channel folds as columns: KW, SW in columns of E channels
 	bit  WIN_COLBUF = 0,	// column buffers instead of the window core
+	int unsigned  WIN_D = 0,	// column buffer depth, 0: the default of colbuf_window
 
 	// output reorder
 	bit  REORDER = 0,
@@ -278,9 +280,10 @@ module dotprod #(
 		uwire  w_vld;
 		uwire  w_rdy;
 		if(WIN_COLBUF) begin : genColbuf
+			localparam int unsigned  DEPTH = WIN_D? WIN_D : KW/WIN_G + (SW+WIN_G-1)/WIN_G;
 			colbuf_window #(
 				.SIMD(E), .ELEM_WIDTH(ACTIVATION_WIDTH), .H(WIN_H), .W(WIN_W),
-				.KH(KH), .KW(KW), .SH(SH), .SW(SW), .G(WIN_G), .NF(WIN_NF)
+				.KH(KH), .KW(KW), .SH(SH), .SW(SW), .G(WIN_G), .NF(WIN_NF), .D(DEPTH)
 			) read_window (
 				.clk(ap_clk), .rst,
 				.idat(p_dat), .ivld(p_vld), .irdy(p_rdy),
