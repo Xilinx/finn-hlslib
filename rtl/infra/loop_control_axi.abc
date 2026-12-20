@@ -17,4 +17,3 @@ config	base	{HAS_BASE_ADDRESS=1}
 config	nobase	{HAS_BASE_ADDRESS=0}
 
 config	high_base	{HAS_BASE_ADDRESS=1 HIGH_OFFSET=1}
-config	high_nobase	{HAS_BASE_ADDRESS=0 HIGH_OFFSET=1}
