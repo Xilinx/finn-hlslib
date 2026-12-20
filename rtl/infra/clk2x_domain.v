@@ -56,6 +56,7 @@ module clk2x_domain #(
 	(* X_INTERFACE_PARAMETER = "POLARITY ACTIVE_LOW" *)
 	output	rst_n
 );
+`default_nettype none
 
 	//=======================================================================
 	// Clocks
@@ -182,4 +183,5 @@ module clk2x_domain #(
 	end
 	assign	rst_n = Sync[RST_DEPTH-1];
 
+`default_nettype wire
 endmodule

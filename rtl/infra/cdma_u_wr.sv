@@ -50,6 +50,7 @@ module cdma_u_wr #(
     input  logic [DATA_BITS/8-1:0]      s_axis_ddr_tkeep,
     input  logic                        s_axis_ddr_tlast
 );
+`default_nettype none
 
 localparam integer DCPL_DEPTH = 4;
 
@@ -155,4 +156,5 @@ axi_dma_wr_inst (
 
 `endif
 
+`default_nettype wire
 endmodule

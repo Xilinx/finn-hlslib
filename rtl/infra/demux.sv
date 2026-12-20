@@ -40,6 +40,7 @@ module demux #(
     input  logic                         m_axis_se_tready,
     output logic [OLEN_BITS-1:0]         m_axis_se_tdata
 );
+`default_nettype none
 
 localparam int unsigned  PE       = OLEN_BITS / ELEM_BITS;
 localparam int unsigned  FM_BEATS = FM_ELEMS / PE;
@@ -256,4 +257,5 @@ skid #(.FEED_STAGES(N_DCPL_STGS), .DATA_WIDTH(OLEN_BITS)) inst_reg (
     .odat(s_axis_int_tdata)
 );
 
+`default_nettype wire
 endmodule

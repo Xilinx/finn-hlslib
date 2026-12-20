@@ -33,6 +33,7 @@ module cdma_x #(
     AXI4SF.s                            s_axis_ddr,
     AXI4SF.m                            m_axis_ddr
 );
+`default_nettype none
 
 logic s2mm_error;
 logic mm2s_error;
@@ -140,4 +141,5 @@ assign m_axis_ddr.tuser = '0;
 
 `endif
 
+`default_nettype wire
 endmodule

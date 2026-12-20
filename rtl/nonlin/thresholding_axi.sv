@@ -94,6 +94,7 @@ module thresholding_axi #(
 	output	logic  m_axis_tvalid,
 	output	logic [((PE*O_BITS+7)/8)*8-1:0]  m_axis_tdata
 );
+`default_nettype none
 
 	//-----------------------------------------------------------------------
 	// AXI-lite Configuration Interface
@@ -202,4 +203,5 @@ module thresholding_axi #(
 		assign	m_axis_tdata[$left(m_axis_tdata):PE*O_BITS] = '0;
 	end : genPadOut
 
+`default_nettype wire
 endmodule : thresholding_axi

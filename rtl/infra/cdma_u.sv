@@ -88,6 +88,7 @@ module cdma_u #(
     input  logic [DATA_BITS/8-1:0]      s_axis_ddr_tkeep,
     input  logic                        s_axis_ddr_tlast
 );
+`default_nettype none
 
 // RD ------------------------------------------------------------------------------------------
 logic [LEN_BITS-1:0] rd_len_int;
@@ -279,4 +280,5 @@ axi_dma_wr_inst (
 
 `endif
 
+`default_nettype wire
 endmodule

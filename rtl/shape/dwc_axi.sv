@@ -26,6 +26,7 @@ module dwc_axi #(
 	output	logic  m_axis_tvalid,
 	output	logic [AXI_OBITS-1:0]  m_axis_tdata
 );
+`default_nettype none
 
 	vpc #(.W(1), .N(IBITS * OBITS), .PI(IBITS), .PO(OBITS)) core (
 		.clk(ap_clk), .rst(!ap_rst_n),
@@ -34,4 +35,5 @@ module dwc_axi #(
 	);
 	if(OBITS < AXI_OBITS)  assign  m_axis_tdata[AXI_OBITS-1:OBITS] = '0;
 
+`default_nettype wire
 endmodule : dwc_axi

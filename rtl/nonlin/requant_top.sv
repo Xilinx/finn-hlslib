@@ -34,6 +34,7 @@ module requant_top #(
 	output	logic [PE-1:0][N-1:0]  odat,
 	output	logic  ovld
 );
+`default_nettype none
 
 	requant #(
 		.VERSION(VERSION),
@@ -45,4 +46,5 @@ module requant_top #(
 		.odat, .ovld
 	);
 
+`default_nettype wire
 endmodule : requant_top

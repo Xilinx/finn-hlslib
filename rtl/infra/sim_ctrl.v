@@ -6,6 +6,7 @@
  * @author	Shane T. Fleming <shane.fleming@amd.com>
  ***************************************************************************/
 module sim_ctrl(input ap_clk, input sim_finish, output sim_ctrl_out);
+`default_nettype none
 	// DO NOT REMOVE: This output prevents the module from being empty during
 	// synthesis. Vivado's hierarchical checkpoint stitching fails on empty
 	// modules (reads the checkpoint twice, causing "Failed to stitch checkpoint"
@@ -17,4 +18,5 @@ module sim_ctrl(input ap_clk, input sim_finish, output sim_ctrl_out);
 	// preventing the kernel from concluding that the simulation is ending.
 	initial forever #1_000_000_000;
 `endif
+`default_nettype wire
 endmodule

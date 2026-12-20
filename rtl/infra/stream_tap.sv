@@ -27,6 +27,7 @@ module stream_tap #(
 	output	logic  tvld,
 	input	logic  trdy
 );
+`default_nettype none
 
 	localparam int unsigned  CNT_BITS = 1 + $clog2(TAP_REP);
 	typedef logic signed [CNT_BITS-1:0]  cnt_t;
@@ -86,4 +87,5 @@ module stream_tap #(
 		end
 	end
 
+`default_nettype wire
 endmodule : stream_tap

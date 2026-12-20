@@ -54,6 +54,7 @@ module axilite #(
 	input	logic  ip_rack,
 	input	logic [IP_DATA_WIDTH-1:0]  ip_rdata
 );
+`default_nettype none
 
 	uwire  rst = !aresetn;
 
@@ -227,4 +228,5 @@ module axilite #(
 
 	end : genFold
 
+`default_nettype wire
 endmodule : axilite

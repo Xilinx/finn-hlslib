@@ -89,7 +89,6 @@ module input_gen #(
 	output	logic [D-1:0]  odone,
 	input	logic  ordy
 );
-
 `default_nettype none
 
 	localparam bit  BANKED = (B > 1) || (I > 1) || (NB > 1);
@@ -930,5 +929,4 @@ module input_gen #(
 	// synthesis translate_on
 
 `default_nettype wire
-
 endmodule : input_gen

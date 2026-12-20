@@ -25,6 +25,7 @@ module binopi #(
 	output	logic [O_WIDTH-1:0]  r,
 	output	logic  rvld
 );
+`default_nettype none
 
 	localparam int unsigned  LATENCY = IS_MUL? 3 : 1;
 
@@ -88,4 +89,5 @@ module binopi #(
 		assign	r = P1;
 	end : genAddSub
 
+`default_nettype wire
 endmodule : binopi

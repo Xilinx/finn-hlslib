@@ -51,6 +51,7 @@ module booth_comp_map #(
 	// Fully-materialized bit heap (column-major layout)
 	output	logic [NM-1:0]  o
 );
+`default_nettype none
 
 	// Shared booth geometry helpers (columns/height/wa/wb/abs_term);
 	// columns()/height() below wrap them.
@@ -240,4 +241,5 @@ module booth_comp_map #(
 	localparam int  IDX_CB = bbase(WA) + bmaincount(WA) + bcorrA(WA);
 	assign  o[IDX_CB] = 1'b1;
 
+`default_nettype wire
 endmodule : booth_comp_map

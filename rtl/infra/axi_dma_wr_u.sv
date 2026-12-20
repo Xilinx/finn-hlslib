@@ -97,6 +97,7 @@ module axi_dma_wr_u #
     input  logic                       m_axi_bvalid,
     output logic                       m_axi_bready
 );
+`default_nettype none
 
 localparam AXI_WORD_WIDTH = AXI_STRB_WIDTH;
 localparam AXI_WORD_SIZE = AXI_DATA_WIDTH/AXI_WORD_WIDTH;
@@ -613,4 +614,5 @@ end
 
 `endif
 
+`default_nettype wire
 endmodule

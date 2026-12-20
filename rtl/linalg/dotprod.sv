@@ -167,7 +167,6 @@ module dotprod #(
 	output	logic  m_axis_output_tvalid,
 	input	logic  m_axis_output_tready
 );
-
 `default_nettype none
 
 	localparam int unsigned  ELEM_WIDTH = E * ACTIVATION_WIDTH;

@@ -24,6 +24,7 @@ module skid #(
 	output	logic  ovld,
 	input	logic  ordy
 );
+`default_nettype none
 
 	typedef logic [DATA_WIDTH-1:0]  dat_t;
 
@@ -176,4 +177,5 @@ module skid #(
 	assign	odat = B;
 	assign	ovld = BVld;
 
+`default_nettype wire
 endmodule : skid

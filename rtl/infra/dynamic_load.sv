@@ -26,6 +26,7 @@ module dynamic_load #(
     input   logic  ordy,
     output  logic  [PE-1:0][SIMD-1:0][WEIGHT_WIDTH-1:0] odat
 );
+`default_nettype none
 
 // ----------------------------------------------------------------------------
 // Consts and types
@@ -277,4 +278,5 @@ for(genvar i = 0; i < 2; i++) begin : genBank
     end : genSimd
 end : genBank
 
+`default_nettype wire
 endmodule : dynamic_load

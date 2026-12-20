@@ -34,6 +34,7 @@ module cdma_a #(
     AXI4SF.slave                        s_axis_ddr,
     AXI4SF.master                       m_axis_ddr
 );
+`default_nettype none
 
 localparam integer DCPL_DEPTH = 4;
 
@@ -199,4 +200,5 @@ axi_dma_wr_a #(
 
 `endif
 
+`default_nettype wire
 endmodule

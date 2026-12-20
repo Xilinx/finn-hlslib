@@ -29,6 +29,7 @@ module fifo_gauge #(
 	output	int unsigned  count,     // mod 2^32
 	output	int unsigned  maxcount   // likely count overflow when at 2^32-1
 );
+`default_nettype none
 
 	//-----------------------------------------------------------------------
 	// Monitoring & Debug
@@ -155,4 +156,5 @@ module fifo_gauge #(
 	assign	count = Count;
 	assign	maxcount = MaxCount;
 
+`default_nettype wire
 endmodule : fifo_gauge

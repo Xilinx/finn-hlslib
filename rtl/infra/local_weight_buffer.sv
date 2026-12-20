@@ -27,6 +27,7 @@ module local_weight_buffer #(
 	input   logic  ordy,
 	output  logic [PE-1:0][SIMD-1:0][WEIGHT_WIDTH-1:0]  odat
 );
+`default_nettype none
 
 	//=== Constants and Types ===============================================
 	localparam int unsigned  SF            = MW / SIMD;
@@ -248,4 +249,5 @@ module local_weight_buffer #(
 		end : genPe
 	end : genBank
 
+`default_nettype wire
 endmodule : local_weight_buffer

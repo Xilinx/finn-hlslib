@@ -19,6 +19,7 @@ module accuf #(
 	output	logic [31:0]  s,
 	output	logic  svld
 );
+`default_nettype none
 
 	logic [3:0]  Lst = '0;
 	always_ff @(posedge  clk) begin
@@ -212,4 +213,5 @@ module accuf #(
 		);
 	end : genDSP
 
+`default_nettype wire
 endmodule : accuf

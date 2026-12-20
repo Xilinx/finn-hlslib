@@ -58,6 +58,7 @@ module eltwise #(
 	output	logic  ovld,
 	input	logic  ordy
 );
+`default_nettype none
 
 	//=== Derived Parameters ===============================================
 	localparam bit  BOTH_FLOAT = A_FLOAT && B_FLOAT;
@@ -263,4 +264,5 @@ module eltwise #(
 		end
 	end
 
+`default_nettype wire
 endmodule : eltwise

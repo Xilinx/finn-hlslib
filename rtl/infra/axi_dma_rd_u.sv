@@ -102,6 +102,7 @@ module axi_dma_rd_u #
     input  logic                       m_axi_rvalid,
     output logic                       m_axi_rready
 );
+`default_nettype none
 
 initial begin
     if (N_OUTSTANDING < 2) begin
@@ -593,4 +594,5 @@ always_ff @(posedge aclk) begin
     end
 end
 
+`default_nettype wire
 endmodule
