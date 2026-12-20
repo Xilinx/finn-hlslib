@@ -9,7 +9,8 @@ module memstream_tb #(
 	int unsigned  SETS = 3,
 	int unsigned  DEPTH = 256,
 	int unsigned  DATA_WIDTH = 32,
-	bit  HIGH_PERFORMANCE = 0
+	bit  HIGH_PERFORMANCE = 0,
+	bit  DISTRIBUTED = 0	// RAM_STYLE "distributed": the memory declared at a power of two
 );
 
 	localparam int unsigned  SET_BITS = SETS < 2? 1 : $clog2(SETS);
@@ -246,6 +247,7 @@ module memstream_tb #(
 		.SETS(SETS),
 		.DEPTH(DEPTH),
 		.WIDTH(DATA_WIDTH),
+		.RAM_STYLE(DISTRIBUTED? "distributed" : "auto"),
 		.HIGH_PERFORMANCE(HIGH_PERFORMANCE)
 	) dut (
 		.clk, .rst,
