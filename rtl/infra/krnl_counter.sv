@@ -21,6 +21,7 @@ module krnl_counter  #(
   output logic [C_WIDTH-1:0] count,
   output logic               is_zero
 );
+`default_nettype none
 
   localparam [C_WIDTH-1:0] LP_ZERO = {C_WIDTH{1'b0}};
   localparam [C_WIDTH-1:0] LP_ONE = {{C_WIDTH-1{1'b0}},1'b1};
@@ -70,4 +71,5 @@ module krnl_counter  #(
   end
 
 
+`default_nettype wire
 endmodule : krnl_counter

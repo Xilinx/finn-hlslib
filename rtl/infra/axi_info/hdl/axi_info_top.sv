@@ -43,6 +43,7 @@ module axi_info_top #(
 	output	logic [31:0]  s_axi_RDATA,
 	output	logic [ 1:0]  s_axi_RRESP
 );
+`default_nettype none
 
 	axi_info #(
 		.N(6),
@@ -69,4 +70,5 @@ module axi_info_top #(
 		.s_axi_RVALID,	.s_axi_RREADY,	.s_axi_RDATA,	.s_axi_RRESP
 	);
 
+`default_nettype wire
 endmodule : axi_info_top

@@ -57,6 +57,7 @@ module pwpolyf #(
 	output	logic  yvld,
 	input	logic  yrdy
 );
+`default_nettype none
 
 	localparam int unsigned  NUM_OCTAVES = 5;
 	localparam int unsigned  NUM_SUBS    = 1 << K;
@@ -243,4 +244,5 @@ module pwpolyf #(
 		end
 	end
 
+`default_nettype wire
 endmodule : pwpolyf

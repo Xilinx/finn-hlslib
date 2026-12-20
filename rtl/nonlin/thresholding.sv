@@ -94,6 +94,7 @@ module thresholding #(
 	output	logic  ovld,
 	output	logic [PE-1:0][O_BITS-1:0]  odat
 );
+`default_nettype none
 
 	// Parameter Constraints Checking
 	initial begin
@@ -404,4 +405,5 @@ module thresholding #(
 		end
 	end : blkStreamOutput
 
+`default_nettype wire
 endmodule : thresholding

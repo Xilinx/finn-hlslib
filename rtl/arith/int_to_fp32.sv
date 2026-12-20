@@ -14,6 +14,7 @@ module int_to_fp32 #(
 	input	logic [WIDTH-1:0]  ival,
 	output	logic      [31:0]  fval
 );
+`default_nettype none
 
 	//=== Sign & Magnitude ================================================
 	uwire              sign = SIGNED ? ival[WIDTH-1] : 0;
@@ -46,4 +47,5 @@ module int_to_fp32 #(
 	//=== Output Assembly =================================================
 	assign	fval = {sign, exp, man};
 
+`default_nettype wire
 endmodule : int_to_fp32

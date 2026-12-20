@@ -51,6 +51,7 @@ module axi_dma_wr_a #(
   input  wire [DATA_BITS/8-1:0]         axis_in_tkeep,
   input  wire                           axis_in_tlast
 );
+`default_nettype none
 
 ///////////////////////////////////////////////////////////////////////////////
 // Local Parameters
@@ -280,4 +281,5 @@ fifo #(
 
 `endif
 
+`default_nettype wire
 endmodule

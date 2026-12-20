@@ -24,6 +24,7 @@ module binopf #(
 	output	logic [31:0]  r,
 	output	logic  rvld
 );
+`default_nettype none
 
 	localparam bit  HAVE_SCALE = B_SCALE != 1.0;
 	localparam bit  HAVE_ADD   = (OP != "MUL");
@@ -239,4 +240,5 @@ module binopf #(
 		);
 	end : genDSP
 
+`default_nettype wire
 endmodule : binopf

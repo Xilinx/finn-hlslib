@@ -38,6 +38,7 @@ module cdma_top #(
     AXI4SF.slave                        s_axis_ddr,
     AXI4SF.master                       m_axis_ddr
 );
+`default_nettype none
 
 case (CDMA_TYPE)
   0: begin
@@ -433,4 +434,5 @@ case (CDMA_TYPE)
   end
 endcase
 
+`default_nettype wire
 endmodule

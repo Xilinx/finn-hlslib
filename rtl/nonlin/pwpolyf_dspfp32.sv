@@ -21,6 +21,7 @@ module pwpolyf_dspfp32 (
 	output logic [31:0]  r,
 	input  logic         rvld
 );
+`default_nettype none
 
 	// FMA opmode: FPA_OUT = C + A*B
 	//  FPOPMODE[6:5] = 00 (no sign flip on C or M)
@@ -96,4 +97,5 @@ module pwpolyf_dspfp32 (
 		end
 	end
 
+`default_nettype wire
 endmodule : pwpolyf_dspfp32

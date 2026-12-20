@@ -35,6 +35,7 @@ module address_config #(
 
 	output logic [BASE_ADDR_BITS-1:0]  base_address
 );
+`default_nettype none
 
 	uwire  cfg_en;
 	uwire  cfg_we;
@@ -78,4 +79,5 @@ module address_config #(
 
 	assign	base_address = BaseAddr;
 
+`default_nettype wire
 endmodule : address_config

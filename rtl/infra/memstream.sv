@@ -44,6 +44,7 @@ module memstream #(
 	output	logic  ovld,
 	output	logic [WIDTH-1:0]  odat
 );
+`default_nettype none
 
 	//-----------------------------------------------------------------------
 	// Generation of the Primary Read Address Sequence
@@ -381,4 +382,5 @@ module memstream #(
 
 	end : genReplayQueue
 
+`default_nettype wire
 endmodule : memstream

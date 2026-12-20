@@ -37,6 +37,7 @@ module crop #(
     output logic ovld,
     output logic [DATA_WIDTH-1:0] odat
 );
+`default_nettype none
 
     //=== Parameter Validation ==============================================
     initial begin
@@ -202,4 +203,5 @@ module crop #(
     assign odat = BDat;
     assign ovld = BVld;
 
+`default_nettype wire
 endmodule : crop

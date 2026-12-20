@@ -60,6 +60,7 @@ module memstream_axi #(
 	output	logic  m_axis_0_tvalid,
 	output	logic [((WIDTH+7)/8)*8-1:0]  m_axis_0_tdata
 );
+`default_nettype none
 
 	localparam int unsigned  IP_ADDR_WIDTH0 = $clog2(SETS * DEPTH);
 	localparam int unsigned  IP_ADDR_WIDTH = IP_ADDR_WIDTH0? IP_ADDR_WIDTH0 : 1;
@@ -277,4 +278,5 @@ module memstream_axi #(
 		assign	m_axis_0_tdata[$left(m_axis_0_tdata):WIDTH] = '0;
 	end
 
+`default_nettype wire
 endmodule : memstream_axi

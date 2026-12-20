@@ -536,5 +536,5 @@ module vpc_stall_test (
 		done = 1;
 	end
 
-endmodule : vpc_stall_test
 `default_nettype wire
+endmodule : vpc_stall_test

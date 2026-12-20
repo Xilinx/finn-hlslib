@@ -40,6 +40,7 @@ module axi_info #(
 	output	logic [S_AXI_DATA_WIDTH-1:0]  s_axi_RDATA,
 	output	logic [                 1:0]  s_axi_RRESP
 );
+`default_nettype none
 
 	uwire  clk = ap_clk;
 	uwire  rst = !ap_rst_n;
@@ -90,4 +91,5 @@ module axi_info #(
 
 	end : blkRead
 
+`default_nettype wire
 endmodule : axi_info

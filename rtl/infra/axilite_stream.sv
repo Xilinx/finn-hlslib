@@ -68,7 +68,6 @@ module axilite_stream #(
 	input	logic  s_axis_rsp_tvalid,
 	output	logic  s_axis_rsp_tready
 );
-
 `default_nettype none
 
 	initial begin
@@ -144,5 +143,4 @@ module axilite_stream #(
 	end : blkQueue
 
 `default_nettype wire
-
 endmodule : axilite_stream

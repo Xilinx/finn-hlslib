@@ -45,6 +45,7 @@ module cdma_a_rd #(
     // AXI4S
     AXI4SF.master                       m_axis_ddr
 );
+`default_nettype none
 
 localparam integer DCPL_DEPTH = 4;
 
@@ -135,4 +136,5 @@ assign m_axis_ddr.tuser = '0;
 
 `endif
 
+`default_nettype wire
 endmodule

@@ -47,6 +47,7 @@ module softmaxf #(
 	output	logic                   ovld,
 	input	logic                   ordy
 );
+`default_nettype none
 
 	localparam int unsigned  SUM_INT = $clog2(N + 1);
 	localparam int unsigned  SUM_W   = SUM_INT + 23;
@@ -161,6 +162,7 @@ module softmaxf #(
 		.zdat(odat), .zvld(ovld), .zrdy(ordy)
 	);
 
+`default_nettype wire
 endmodule : softmaxf
 
 
@@ -202,6 +204,7 @@ module softmaxf_max #(
 	output	logic         mvld,
 	input	logic         mrdy
 );
+`default_nettype none
 	import softmaxf_pkg::*;
 
 	localparam int unsigned  BEATS    = N / SIMD;
@@ -385,6 +388,7 @@ module softmaxf_max #(
 		.ordy(mrdy)
 	);
 
+`default_nettype wire
 endmodule : softmaxf_max
 
 
@@ -442,6 +446,7 @@ module softmaxf_exp #(
 	output	logic                               svld,
 	input	logic                               srdy
 );
+`default_nettype none
 	import  softmaxf_pkg::*;
 
 	localparam int unsigned  SUM_PRECISION = 23;
@@ -835,6 +840,7 @@ module softmaxf_exp #(
 		end
 	end
 
+`default_nettype wire
 endmodule : softmaxf_exp
 
 
@@ -873,6 +879,7 @@ module softmaxf_recip #(
 	output	logic         rvld,
 	input	logic         rrdy
 );
+`default_nettype none
 
 	localparam int unsigned  MUL_LAT  = 3;
 	localparam int unsigned  SUB_LAT  = 2;
@@ -1020,6 +1027,7 @@ module softmaxf_recip #(
 		end
 	end
 
+`default_nettype wire
 endmodule : softmaxf_recip
 
 
@@ -1066,6 +1074,7 @@ module softmaxf_div #(
 	output	logic                   zvld,
 	input	logic                   zrdy
 );
+`default_nettype none
 
 	localparam int unsigned  EXP_W   = 24;
 	localparam int unsigned  BEATS   = N / SIMD;
@@ -1215,4 +1224,5 @@ module softmaxf_div #(
 		end
 	end
 
+`default_nettype wire
 endmodule : softmaxf_div

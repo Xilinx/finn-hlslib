@@ -26,6 +26,7 @@ module cdma_x_wr #(
 
     AXI4SF.s                            s_axis_ddr
 );
+`default_nettype none
 
 logic s2mm_error;
 logic [7:0] wr_sts;
@@ -87,4 +88,5 @@ cdma_datamover_wr inst_cdma_datamover (
 
 `endif
 
+`default_nettype wire
 endmodule

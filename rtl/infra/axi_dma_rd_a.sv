@@ -50,6 +50,7 @@ module axi_dma_rd_a #(
   output wire [DATA_BITS/8-1:0]     axis_out_tkeep,
   output wire                       axis_out_tlast
 );
+`default_nettype none
 
 ///////////////////////////////////////////////////////////////////////////////
 // Local Parameters
@@ -221,4 +222,5 @@ fifo #(
 
 `endif
 
+`default_nettype wire
 endmodule
