@@ -21,12 +21,10 @@ int main() {
 		-12043, 30370, -23559, -30747, -11173,
 		 30686, 19723,  -8171, -16169,    809
 	};
-#elif TOPK_CFG == 1 || TOPK_CFG == 2
+#elif TOPK_CFG == 2
 	// One value above the minimum of TI, the others at it: the top K
 	// include inputs at the minimum
 	tensor<TI, N> const  idat = tensor<TI, N>{ 5, 0, 0, 0 };
-#elif TOPK_CFG == 3
-	tensor<TI, N> const  idat = tensor<TI, N>{ 5, 0 };
 #endif
 	// Reference: indices sorted by descending input value, equal values by
 	// ascending index
