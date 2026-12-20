@@ -7,3 +7,8 @@
 
 read_sv  memstream.sv
 setup_tb memstream_tb
+
+config	default	{}
+# distributed memories of 24 words, declared at 32
+config	distributed	{SETS=3 DEPTH=8 DISTRIBUTED=1}
+config	distributed_hp	{SETS=3 DEPTH=8 DISTRIBUTED=1 HIGH_PERFORMANCE=1}

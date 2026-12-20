@@ -46,6 +46,18 @@ module memstream #(
 );
 `default_nettype none
 
+	// Declared memory depth: at least two words, as Vivado maps a single-word
+	// memory to registers and drops its $readmemh initialization in the process.
+	// A distributed memory is declared at the next power of two: Vivado 2024.2
+	// composes another depth from two smaller LUTRAMs per bit and a select (24
+	// words: two RAM16X1S where one RAM32X1S fits), 2026.1 takes the one that
+	// fits. The words above SETS*DEPTH are never read. Other styles keep the
+	// depth, which "auto" weighs when choosing between LUTRAM and block RAM.
+	localparam int unsigned  MEM_DEPTH =
+		(SETS*DEPTH < 2)?               2 :
+		(RAM_STYLE == "distributed")?  2**ADDR_WIDTH :
+		/* else */                      SETS*DEPTH;
+
 	//-----------------------------------------------------------------------
 	// Generation of the Primary Read Address Sequence
 	typedef logic [ADDR_WIDTH-1:0]  addr_t;
@@ -172,9 +184,7 @@ module memstream #(
 		data_t  Dat3; /* memory output register */
 		if(1) begin : blkMem
 			(* RAM_STYLE = RAM_STYLE *)
-			// Vivado maps a single-word memory to registers and drops its $readmemh
-			// initialization in the process. Therefore, the memory is forced to be at least two deep.
-			data_t  Mem[(SETS*DEPTH < 2)? 2 : SETS*DEPTH];
+			data_t  Mem[MEM_DEPTH];
 
 			// Optional Memory Initialization
 			if(INIT_FILE != "")  initial $readmemh(INIT_FILE, Mem);
@@ -319,9 +329,7 @@ module memstream #(
 		data_t  Dat2; /* memory output register */
 		if(1) begin : blkMem
 			(* RAM_STYLE = RAM_STYLE *)
-			// Vivado maps a single-word memory to registers and drops its $readmemh
-			// initialization in the process. Therefore, the memory is forced to be at least two deep.
-			data_t  Mem[(SETS*DEPTH < 2)? 2 : SETS*DEPTH];
+			data_t  Mem[MEM_DEPTH];
 
 			// Optional Memory Initialization
 			if(INIT_FILE != "")  initial $readmemh(INIT_FILE, Mem);
