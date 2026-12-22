@@ -86,11 +86,13 @@ public:
 #pragma HLS unroll
 					TI const  val = inElem[i];
 
-					// Parallel comparison — buffer is ordered, smallest at index 0
+					// Parallel comparison — buffer is ordered, smallest at index 0;
+					// before the K-th input of a vector, slots j < K-(idx+i) are
+					// still empty and take any value, also the lowest of TI
 					bool  cmp[K+1];
 					for(unsigned  j = 0; j < K; j++) {
 #pragma HLS unroll
-						cmp[j] = val > topval[j];
+						cmp[j] = (rst.idx + i + j < K) || (val > topval[j]);
 					}
 					cmp[K] = false;
 

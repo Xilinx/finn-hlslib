@@ -45,6 +45,22 @@ static bool closeEnough(float const  num1, float const  num2, float const  toler
 }
 
 
+// Element k of the input vector of round r
+static TI input(unsigned const  r, unsigned const  k) {
+#if LAYERNORM_CFG == 0
+	return (r+1) * k;
+#elif LAYERNORM_CFG == 1
+	// Even rounds: +-sqrt(1e-5), a variance of the default epsilon;
+	// odd rounds: +-2, a variance of 4
+	float const  m = (r%2)? 2.0f : std::sqrt(1e-5f);
+	return (k%2)? -m : m;
+#elif LAYERNORM_CFG == 2
+	// Even rounds: a single 1 among zeros, a variance of (N-1)/N^2;
+	// odd rounds: -2, -1, 0, 1 repeated, a variance of 1.25
+	return (r%2)? TI(int(k%4) - 2) : TI(k == r%N);
+#endif
+}
+
 // Feeds the first n of the N/SIMD beats of round r into src and its reference into ref_out
 static void feed(
 	hls::stream<tensor<TI, SIMD>> &src, float *const  ref_out,
@@ -54,7 +70,7 @@ static void feed(
 	for (unsigned i=0; i<N; i+=SIMD) {
 		tensor<TI, SIMD>  x;
 		for(unsigned j=0; j<SIMD; j++) {
-			TI const  ref_val = (r+1) * (i + j);
+			TI const  ref_val = input(r, i + j);
 			x[j] = ref_val;
 			ref_in[i+j] = float(ref_val);
 		}
@@ -70,6 +86,7 @@ static unsigned run(hls::stream<tensor<TI, SIMD>> &src, float const (*const  ref
 	unsigned  r = 0;
 	unsigned  i = 0;
 	unsigned  errors = 0;
+	unsigned  compared = 0;
 
 	unsigned  timeout = 0;
 	while(timeout < 200) {
@@ -83,6 +100,7 @@ static unsigned run(hls::stream<tensor<TI, SIMD>> &src, float const (*const  ref
 					std::cerr << "Error: "  << val << " !=  " << ref_out[r][i+j] << std::endl;
 					errors++;
 				}
+				compared++;
 			}
 			i += SIMD;
 			if(i == N) {
@@ -92,6 +110,7 @@ static unsigned run(hls::stream<tensor<TI, SIMD>> &src, float const (*const  ref
 			timeout = 0;
 		}
 	}
+	std::cout << "Compared " << compared << " elements of " << rounds*N << ", " << errors << " errors." << std::endl;
 	if(r < rounds) {
 		std::cerr << "Missing output: " << r << " rounds instead of " << rounds << '.' << std::endl;
 		errors++;
@@ -104,6 +123,10 @@ static unsigned run(hls::stream<tensor<TI, SIMD>> &src, float const (*const  ref
 }
 
 int main() {
+	std::cout
+		<< "Configuration " << LAYERNORM_CFG << ": N=" << N << ", SIMD=" << SIMD
+		<< ", input " << (std::numeric_limits<TI>::is_integer? "integer " : "float ") << width_v<TI> << " bits"
+		<< ", output " << width_v<TO> << " bits." << std::endl;
 	hls::stream<tensor<TI, SIMD>>  src;
 
 	// Reference output

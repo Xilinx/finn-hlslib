@@ -6,11 +6,13 @@
  * @author	Thomas B. Preußer <thomas.preusser@amd.com>
  *
  * @description
- *	Streams VECTORS random vectors of N elements in beats of SIMD lanes with
+ *	Streams VECTORS vectors of N elements in beats of SIMD lanes with
  *	random bubbles and back-pressure: FP32 values (FP32_PASSTHROUGH) or
  *	integers of WIDTH bits (signed by SIGNED). Every output element is
  *	compared with the softmax computed in double precision from the input
- *	values; the error must stay within TOL.
+ *	values; the error must stay within TOL. The first vector is all zero.
+ *	FP32 vectors also include one, several and all positive-infinity lanes;
+ *	the reference divides the probability equally among those lanes.
  ***************************************************************************/
 
 module softmaxf_axi_tb #(
@@ -52,28 +54,42 @@ module softmaxf_axi_tb #(
 	ibeat_t  IQ[$];
 	real  OQ[$];
 	initial begin
-		repeat(VECTORS) begin
+		for(int unsigned  v = 0; v < VECTORS; v++) begin
 			automatic real  x[N];
 			automatic real  m;
 			automatic real  sum = 0.0;
+			automatic bit  inf_lane[N] = '{ default: 0 };
+			automatic int unsigned  inf_count = 0;
 			for(int unsigned  b = 0; b < BEATS; b++) begin
 				automatic ibeat_t  beat;
 				for(int unsigned  i = 0; i < SIMD; i++) begin
 					if(FP32_PASSTHROUGH) begin
-						beat[i] = $shortrealtobits(16.0*($urandom()/4294967295.0 - 0.5));
+						automatic int unsigned  idx = b*SIMD + i;
+						inf_lane[idx] = (v == 1 && idx == N-1) ||
+							(v == 2 && (idx == 0 || idx == N-1)) || (v == 3);
+						if(inf_lane[idx]) begin
+							beat[i] = 32'h7f80_0000;
+							inf_count++;
+						end
+						else  beat[i] = (v == 0)? 0 :
+							$shortrealtobits(16.0*($urandom()/4294967295.0 - 0.5));
 						x[b*SIMD + i] = $bitstoshortreal(beat[i]);
 					end
 					else begin
-						beat[i] = $urandom();
+						beat[i] = (v == 0)? 0 : $urandom();
 						x[b*SIMD + i] = SIGNED? real'($signed(beat[i])) : real'(beat[i]);
 					end
 				end
 				IQ.push_back(beat);
 			end
-			m = x[0];
-			foreach(x[i])  if(x[i] > m)  m = x[i];
-			foreach(x[i])  sum += $exp(x[i] - m);
-			foreach(x[i])  OQ.push_back($exp(x[i] - m) / sum);
+			if(inf_count != 0)
+				foreach(x[i])  OQ.push_back(inf_lane[i]? 1.0/inf_count : 0.0);
+			else begin
+				m = x[0];
+				foreach(x[i])  if(x[i] > m)  m = x[i];
+				foreach(x[i])  sum += $exp(x[i] - m);
+				foreach(x[i])  OQ.push_back($exp(x[i] - m) / sum);
+			end
 		end
 	end
 

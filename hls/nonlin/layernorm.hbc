@@ -8,5 +8,7 @@
 #############################################################################
 set hbc_caller_dir [file normalize [file dirname [info script]]]
 source [file join $hbc_caller_dir ../hbc.tcl]
-run_test layernorm -part xcv80-lsva4737-2MHP-e-s -clock 2
+run_test layernorm -config base -part xcv80-lsva4737-2MHP-e-s -clock 2
+run_test layernorm -config eps_float -part xcv80-lsva4737-2MHP-e-s -clock 2 -cflags {-DLAYERNORM_CFG=1}
+run_test layernorm -config eps_int -part xcv80-lsva4737-2MHP-e-s -clock 2 -cflags {-DLAYERNORM_CFG=2}
 exit

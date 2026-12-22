@@ -8,3 +8,5 @@
 
 import	requant_decoupled @infra/fifo
 read_sv	requant_axi_decoupled.sv
+setup_tb	requant_axi_decoupled_tb
+require_result

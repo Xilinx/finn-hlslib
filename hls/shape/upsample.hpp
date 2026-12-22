@@ -226,7 +226,12 @@ template<
 class UpsampleNN {
 	static constexpr size_t  WP_DELAY = 4;
 	using  MyNest = detail::upsample::Nest<V...>;
-	static constexpr size_t  ADDR_BITS = clog2(MyNest::buf_size);
+	// At least WP_DELAY words, so four where the nest needs fewer: a word can
+	// first be read WP_DELAY-1 calls after its write, when the delayed write
+	// pointer passes it, or later while the output is still busy with earlier
+	// words; a smaller buffer cannot keep up the output rate (nor be addressed
+	// at one word)
+	static constexpr size_t  ADDR_BITS = clog2(std::max(MyNest::buf_size, WP_DELAY));
 	static constexpr size_t  BUF_SIZE  = 1 << ADDR_BITS;
 	using  idx_t = ap_uint<ADDR_BITS>;
 	using  ptr_t = ap_int<1 + ADDR_BITS>;

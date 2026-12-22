@@ -114,7 +114,7 @@ The canonical tops of the modules FINN instantiates:
 | `nonlin/requant(f)_axi` | `nonlin/requant(f)_axi` | `s_axis`, `m_axis` | unnamed; byte-aligned widths |
 | `nonlin/requant(f)_axi_decoupled` | `nonlin/requant(f)_axi_decoupled` | `s_axis`, `s_params`, `m_axis` | unnamed, `s_params_t*`; byte-aligned widths |
 | `nonlin/softmaxf` | `nonlin/softmaxf_axi` | `s_axis_input`, `m_axis_output` | with int_to_fp32 lanes unless `FP32_PASSTHROUGH` |
-| `infra/stream_tap` | `infra/stream_tap_axi` | `s_axis_input`, `m_axis_output`, `m_axis_tap` | |
+| `infra/stream_tap` | `infra/stream_tap_axi` | `s_axis_input`, `m_axis_output`, `m_axis_tap` | `TAP_WIDTH` zero-extends the tap; defaults to `DATA_WIDTH` |
 | `nonlin/thresholding_axi` | `nonlin/thresholding_axi` | `s_axis_set`, `s_axis`, `m_axis` | unnamed data streams; byte-aligned widths |
 | `shape/where` | `shape/where_axi` | `s_axis_cond`, `s_axis_x`, `s_axis_y`, `m_axis_output` | |
 
@@ -187,6 +187,19 @@ take effect. Part precedence: target `:<part>`, then configuration, then `part`,
 `abc_reader.py` reads the same files without Vivado: `abc_reader.py files <group>/<module>`
 lists a module's sources, its dependencies' first, as `abc.tcl` adds them. Tools that build
 IPs from the library (the FINN compiler) use it for their file lists.
+
+The hierarchy pin regression for `clk2x_gate` runs as a standalone Vivado
+block-design test. From the repository root, with Vivado on `PATH`:
+
+```bash
+mkdir -p build/clk2x_gate
+(cd build/clk2x_gate && vivado -mode batch -source ../../rtl/infra/clk2x_gate_test.tcl)
+```
+
+It checks 32-bit streams through one and two hierarchy levels and refuses an
+unconnected hierarchy pin. Its last line is `RESULT PASS` or `RESULT FAIL`.
+The command can be rerun in the same directory; it replaces the test project.
+This standalone regression is not run by `rtl/run_tests.sh` or the Jenkins CI job.
 
 ### HLS: the HBC flow
 

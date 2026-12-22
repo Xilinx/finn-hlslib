@@ -28,14 +28,15 @@ module fetch_weights_axi_tb #(
 	int unsigned  WEIGHT_WIDTH = 4,
 	int unsigned  DATA_BITS = 64,
 	bit  EN_MLO = 1,
-	bit  HAS_BASE_ADDRESS = 1
+	bit  HAS_BASE_ADDRESS = 1,
+	bit  HIGH_OFFSET = 0,
+	logic [63:0]  ADDRESS_OFFSET = HIGH_OFFSET? 64'h1_0000_1000 : 64'h340
 );
 
 	localparam int unsigned  N_LAYERS = 4;
 	localparam int unsigned  ADDR_BITS = 64;
 	localparam int unsigned  IDX_BITS = 16;
-	localparam logic [ADDR_BITS-1:0]  ADDRESS_OFFSET = 'h340;
-	localparam logic [ADDR_BITS-1:0]  BASE_ADDRESS = 'h2_0000;
+	localparam logic [ADDR_BITS-1:0]  BASE_ADDRESS = HIGH_OFFSET? 64'h2_ffff_f800 : 64'h2_0000;
 	localparam int unsigned  IDX_SEQ[6] = '{ 2, 0, 3, 3, 1, 0 };
 	localparam int unsigned  FETCHES = EN_MLO? $size(IDX_SEQ) : 3;	// layers checked
 
@@ -47,6 +48,13 @@ module fetch_weights_axi_tb #(
 
 	typedef logic [WEIGHT_WIDTH-1:0]  w_t;
 	typedef logic [OWSIMD-1:0][WEIGHT_WIDTH-1:0]  obeat_t;
+
+	initial begin
+		if(HIGH_OFFSET) begin
+			assert(ADDRESS_OFFSET == 64'h1_0000_1000) else
+				$fatal(1, "High-offset case must use the full 64-bit address.");
+		end
+	end
 
 	// Global Control
 	logic  clk = 0;
@@ -165,6 +173,7 @@ module fetch_weights_axi_tb #(
 	// Output
 	int unsigned  Errors = 0;
 	int unsigned  Outputs = 0;
+	int unsigned  ComparedOutputs = 0;
 	int unsigned  Dones = 0;
 	always_ff @(posedge clk) begin
 		if(rst)  ordy <= 0;
@@ -174,6 +183,7 @@ module fetch_weights_axi_tb #(
 			if(ovld && ordy) begin
 				if(OQ.size() > 0) begin
 					automatic obeat_t  exp = OQ.pop_front();
+					ComparedOutputs <= ComparedOutputs + 1;
 					if(odat !== exp) begin
 						if(Errors < 10)  $error("Output #%0d: %0x instead of %0x.", Outputs, odat, exp);
 						Errors <= Errors + 1;
@@ -196,6 +206,7 @@ module fetch_weights_axi_tb #(
 			repeat(FETCHES * N_REPS * (MH*MW + 200) * 20) @(posedge clk);
 		join_any
 		repeat(200) @(posedge clk);
+		@(negedge clk);
 		if(EN_MLO && (Dones != FETCHES*DMAS)) begin
 			$error("%0d done pulses for %0d DMA transfers.", Dones, FETCHES*DMAS);
 			errs++;
@@ -204,7 +215,7 @@ module fetch_weights_axi_tb #(
 			$error("Index stream ready without EN_MLO.");
 			errs++;
 		end
-		if((Errors + errs == 0) && (OQ.size() == 0))  $display("RESULT PASS outputs=%0d dones=%0d", Outputs, Dones);
+		if((Errors + errs == 0) && (OQ.size() == 0) && (ComparedOutputs == FETCHES*N_REPS*(MH*MW/OWSIMD)))  $display("RESULT PASS top=fetch_weights_axi_tb stage=sim th=%0d pe=%0d simd=%0d mw=%0d mh=%0d wsimd=%0d n_reps=%0d weight_width=%0d data_bits=%0d mlo=%0d has_base=%0d high_offset=%0d offset=%0h compared_beats=%0d compared_elements=%0d outputs=%0d dones=%0d", TH, PE, SIMD, MW, MH, WSIMD, N_REPS, WEIGHT_WIDTH, DATA_BITS, EN_MLO, HAS_BASE_ADDRESS, HIGH_OFFSET, ADDRESS_OFFSET, ComparedOutputs, ComparedOutputs*OWSIMD, Outputs, Dones);
 		else  $display("RESULT FAIL errors=%0d missing=%0d", Errors + errs, OQ.size());
 		$finish;
 	end

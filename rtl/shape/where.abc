@@ -8,3 +8,5 @@
 
 import	input_gen
 read_sv	where.sv
+setup_tb	where_tb where_tb_pkg.sv
+require_result

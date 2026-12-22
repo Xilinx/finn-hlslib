@@ -9,5 +9,6 @@
 #############################################################################
 set hbc_caller_dir [file normalize [file dirname [info script]]]
 source [file join $hbc_caller_dir ../hbc.tcl]
-run_test topk -top Testbench_topk
+run_test topk -config base -top Testbench_topk
+run_test topk -config minimum_pe2 -top Testbench_topk -cflags {-DTOPK_CFG=2}
 exit

@@ -16,14 +16,27 @@
 constexpr unsigned  BATCH = 2;
 
 int main() {
+#if TOPK_CFG == 0
 	tensor<TI, N> const  idat = tensor<TI, N>{
 		-12043, 30370, -23559, -30747, -11173,
 		 30686, 19723,  -8171, -16169,    809
 	};
-	// Reference: indices sorted by descending input value
+#elif TOPK_CFG == 2
+	// One value above the minimum of TI, the others at it: the top K
+	// include inputs at the minimum
+	tensor<TI, N> const  idat = tensor<TI, N>{ 5, 0, 0, 0 };
+#endif
+	// Reference: indices sorted by descending input value, equal values by
+	// ascending index
 	tensor<TO, N>  oref;
 	std::iota(oref.begin(), oref.end(), TO(0));
-	std::sort(oref.begin(), oref.end(), [&idat](TO a, TO b) { return  idat[a] > idat[b]; });
+	std::sort(oref.begin(), oref.end(), [&idat](TO a, TO b) {
+		return  (idat[a] > idat[b]) || ((idat[a] == idat[b]) && (a < b));
+	});
+	std::cout
+		<< "Configuration " << TOPK_CFG << ": N=" << N << ", K=" << K << ", PE=" << PE
+		<< ", input " << TI::width << " bits " << (std::numeric_limits<TI>::is_signed? "signed" : "unsigned")
+		<< ", label " << TO::width << " bits." << std::endl;
 
 	hls::stream<src_t>  src("src");
 	hls::stream<dst_t>  dst("dst");

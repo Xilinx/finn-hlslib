@@ -17,4 +17,7 @@ run_test upsample -config c4 -cflags {-DUPSAMPLE_CFG=4} -ii 1
 run_test upsample -config c0_half -cflags {-DUPSAMPLE_CFG=0 -DUPSAMPLE_TYPE=1} -ii 1
 run_test upsample -config c0_fixed -cflags {-DUPSAMPLE_CFG=0 -DUPSAMPLE_TYPE=2} -ii 1
 run_test upsample -config c1_float -cflags {-DUPSAMPLE_CFG=1 -DUPSAMPLE_TYPE=3} -ii 1
+run_test upsample -config identity -cflags {-DUPSAMPLE_CFG=5} -ii 1
+run_test upsample -config pair -cflags {-DUPSAMPLE_CFG=6} -ii 1
+run_test upsample -config single -cflags {-DUPSAMPLE_CFG=7} -ii 1
 exit
